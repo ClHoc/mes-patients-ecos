@@ -67,7 +67,11 @@ FOURNISSEURS = {
             "Va sur aistudio.google.com avec ton compte Google.",
             "Clique sur Get API key, puis Create API key, copie la clé et colle-la ici.",
         ],
+        # Alias stables, très disponibles : utilisés automatiquement si le modèle choisi est surchargé (503).
+        "secours": ["gemini-flash-latest", "gemini-flash-lite-latest"],
         "note": "Google propose en général une offre gratuite limitée (nombre de requêtes par jour). "
+                "Les modèles les plus récents ou en préversion sont souvent surchargés (erreur 503) : "
+                "« gemini-flash-latest » est le choix le plus fiable. "
                 "Sur l'offre gratuite, Google peut utiliser les échanges pour améliorer ses produits : "
                 "n'y mets jamais de données de vrais patients.",
     },
@@ -92,6 +96,9 @@ MODELES_CLAUDE = {
     "claude-sonnet-5-5": {"nom": "Sonnet 5.5 (intermédiaire)", "prix": (2.00, 10.00, 0.10)},
     "claude-opus-5-5": {"nom": "Opus 5.5 (le plus fin, plus cher)", "prix": (4.00, 20.00, 0.20)},
 }
+# Modèles de secours des autres fournisseurs (Gemini : voir FOURNISSEURS ci-dessus).
+FOURNISSEURS["mistral"]["secours"] = ["mistral-small-latest", "mistral-medium-latest"]
+
 DEFAUTS_MODELES = {
     "claude": {"patient": "claude-haiku-5-5", "correction": "claude-sonnet-5-5"},
     # Alias stables de Mistral ; pour OpenAI et Gemini, choisis dans la liste à jour.
@@ -217,7 +224,8 @@ class CompatibleOpenAI:
     #    et on s'en souvient pour ne plus l'envoyer à ce modèle.
     _refusees: dict = {}
 
-    def _appel(self, **kw):
+    def _appel(self, nouvelles_tentatives: Optional[int] = None, **kw):
+        client = self.c if nouvelles_tentatives is None else self.c.with_options(max_retries=nouvelles_tentatives)
         options = ["reasoning_effort", "response_format", "stream_options"]
         cle_cache = (self.f, kw.get("model"))
         refusees = CompatibleOpenAI._refusees.setdefault(cle_cache, set())
@@ -225,7 +233,7 @@ class CompatibleOpenAI:
             kw.pop(o, None)
         while True:
             try:
-                return self.c.chat.completions.create(**kw)
+                return client.chat.completions.create(**kw)
             except openai.BadRequestError as e:
                 msg = str(e).lower()
                 retiree = next((o for o in options if o in kw and (o in msg or o.split("_")[0] in msg)), None)
@@ -292,7 +300,8 @@ class CompatibleOpenAI:
         if self.f == "openai":
             kw["stream_options"] = {"include_usage": True}
         texte, refus = "", False
-        for morceau in self._appel(**kw):
+        # Pendant l'oral, on n'insiste pas : si le modèle est surchargé, on passe vite au modèle de secours.
+        for morceau in self._appel(nouvelles_tentatives=2, **kw):
             for choix in morceau.choices or []:
                 if choix.delta and choix.delta.content:
                     texte += choix.delta.content
@@ -327,7 +336,11 @@ class CompatibleOpenAI:
         """Choisit un modèle raisonnable dans la liste (économique pour le patient)."""
         prefs = (["nano", "flash-lite", "mini", "small", "flash"] if role == "patient"
                  else ["mini", "flash", "large", "medium", "small"])
-        stables = [i for i in ids if not re.search(r"\d{4}-?\d{2}-?\d{2}|preview|exp", i)] or ids
+        stables = [i for i in ids if not re.search(r"\d{4}-?\d{2}-?\d{2}|preview|exp|banana|image|omni", i)] or ids
+        # Les alias « …-latest » (Gemini, Mistral) suivent la dernière version stable : à privilégier.
+        alias = [i for i in stables if i.endswith("-latest")]
+        if alias:
+            stables = alias
         for mot in prefs:
             choix = [i for i in stables if mot in i.lower() and not (mot == "flash" and "lite" in i.lower())]
             if choix:

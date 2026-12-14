@@ -101,6 +101,28 @@ class IA:
                 raise HTTPException(400, f"Choisis le modèle « {role} » de {nom_f(self.f)} dans Réglages.")
         self.api = F.creer(self.f, cle)
 
+    def essais(self, role: str, modele: Optional[str] = None) -> list:
+        """Le modèle choisi, puis les modèles de secours du fournisseur (sans doublon)."""
+        premier = modele or self.modeles[role]
+        return [premier] + [m for m in F.FOURNISSEURS[self.f].get("secours", []) if m != premier]
+
+    @staticmethod
+    def surcharge(e: Exception) -> bool:
+        """Modèle saturé (503) ou limite de requêtes de ce modèle atteinte (429) : un autre modèle peut répondre.
+        (Crédit ou quota du compte épuisé, clé refusée… : changer de modèle n'y changerait rien.)"""
+        return F.traduire_erreur(e, "").code in (503, 429)
+
+    def avec_secours(self, role: str, appel, modele: Optional[str] = None):
+        """appel(modele) ; si le service est surchargé (503, après les nouvelles tentatives automatiques),
+        recommence avec un modèle de secours. Renvoie (résultat, modèle utilisé)."""
+        essais = self.essais(role, modele)
+        for i, m in enumerate(essais):
+            try:
+                return appel(m), m
+            except Exception as e:  # noqa: BLE001
+                if not self.surcharge(e) or i == len(essais) - 1:
+                    raise
+
     def erreur(self, e: Exception) -> HTTPException:
         err = F.traduire_erreur(e, nom_f(self.f))
         return HTTPException(err.code, err.message)
@@ -621,7 +643,8 @@ async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cibl
                 scn, usd, fourn = dict(DEMO_SCENARIO), 0.0, "demo"
             else:
                 try:
-                    scn, usd = ia.api.extraire(pieces, PROMPT_IMPORT, Scenario, ia.modeles["correction"], "medium")
+                    (scn, usd), _ = ia.avec_secours("correction", lambda m: ia.api.extraire(
+                        pieces, PROMPT_IMPORT, Scenario, m, "medium"))
                 except Exception as e:  # noqa: BLE001
                     raise ia.erreur(e)
                 fourn = ia.f
@@ -734,6 +757,7 @@ def tour(seance_id: str, body: Tour, x_etudiant: Optional[str] = Header(None)):
 
     def flux():
         texte_patient, fin = "", F.FinPatient(usd=0.0)
+        modele = seance.get("modele_patient", "")
         try:
             if DEMO:
                 texte_patient = demo_patient(scn, texte, len(seance["transcription"]))
@@ -742,13 +766,21 @@ def tour(seance_id: str, body: Tour, x_etudiant: Optional[str] = Header(None)):
                     time.sleep(0.04)
                 fin.contenu = texte_patient
             else:
-                for morceau in ia.api.patient(PROMPT_PATIENT + fiche_patient(scn), seance["messages"], texte,
-                                              seance["modele_patient"], PATIENT_EFFORT):
-                    if isinstance(morceau, F.FinPatient):
-                        fin = morceau
-                    else:
-                        texte_patient += morceau
-                        yield morceau
+                essais = ia.essais("patient", seance["modele_patient"])
+                for i, modele in enumerate(essais):
+                    try:
+                        for morceau in ia.api.patient(PROMPT_PATIENT + fiche_patient(scn), seance["messages"], texte,
+                                                      modele, PATIENT_EFFORT):
+                            if isinstance(morceau, F.FinPatient):
+                                fin = morceau
+                            else:
+                                texte_patient += morceau
+                                yield morceau
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        # Modèle surchargé avant d'avoir répondu : on passe au modèle de secours.
+                        if texte_patient or not ia.surcharge(e) or i == len(essais) - 1:
+                            raise
             if fin.refus:
                 yield "[Le patient ne répond pas à cette question : reformule-la.]"
                 seance["couts"].append({"type": "tour_refuse", "usd": fin.usd})
@@ -766,7 +798,10 @@ def tour(seance_id: str, body: Tour, x_etudiant: Optional[str] = Header(None)):
         ]
         seance["couts"].append({"type": "tour", "usd": fin.usd})
         ecrire(chemin, seance)
-        yield SEP + json.dumps({"cout": somme(seance["couts"])})
+        meta = {"cout": somme(seance["couts"])}
+        if modele != seance.get("modele_patient"):
+            meta["secours"] = modele  # le modèle choisi était surchargé : réponse d'un modèle de secours
+        yield SEP + json.dumps(meta)
 
     return StreamingResponse(flux(), media_type="text/plain; charset=utf-8")
 
@@ -807,7 +842,9 @@ def terminer(seance_id: str, body: Fin, x_etudiant: Optional[str] = Header(None)
         )
         ia = IA()
         try:
-            corr, usd = ia.api.extraire([], contenu, Correction, ia.modeles["correction"], CORRECTION_EFFORT)
+            (corr, usd), modele = ia.avec_secours("correction", lambda m: ia.api.extraire(
+                [], contenu, Correction, m, CORRECTION_EFFORT))
+            seance["correction_modele"] = modele
         except Exception as e:  # noqa: BLE001
             raise ia.erreur(e)
         f = ia.f
@@ -880,8 +917,8 @@ def faire_synthese(x_etudiant: Optional[str] = Header(None)):
     else:
         ia = IA()
         try:
-            texte, usd = ia.api.texte(PROMPT_CARNET + "\n\n" + json.dumps(historique, ensure_ascii=False, indent=1),
-                                      ia.modeles["correction"])
+            (texte, usd), _ = ia.avec_secours("correction", lambda m: ia.api.texte(
+                PROMPT_CARNET + "\n\n" + json.dumps(historique, ensure_ascii=False, indent=1), m))
         except Exception as e:  # noqa: BLE001
             raise ia.erreur(e)
     synth = {"texte": texte, "date": time.time(), "cout_usd": usd}

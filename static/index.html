@@ -121,6 +121,10 @@
       <h3>Terminer la station</h3>
       <textarea id="conclusion" rows="2" placeholder="Facultatif : ton diagnostic et ta conduite à tenir, si tu ne les as pas annoncés à l'oral"></textarea>
       <button id="btn-terminer" class="principal">Terminer et recevoir la correction</button>
+<div id="fin-progression" class="progression" hidden>
+        <div class="barre" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <span class="pourcent"></span>
+      </div>
       <p id="fin-etat" class="etat"></p>
     </div>
   </section>
@@ -162,6 +166,10 @@
       </div>
       <div id="carnet-synthese" class="synthese"></div>
       <button id="btn-synthese">Mettre à jour ma synthèse</button>
+<div id="synthese-progression" class="progression" hidden>
+        <div class="barre" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <span class="pourcent"></span>
+      </div>
       <p id="synthese-etat" class="etat"></p>
     </div>
     <div class="carte">
@@ -222,6 +230,16 @@
       </form>
       <p id="modeles-aide" class="aide"></p>
       <p id="modeles-etat" class="etat"></p>
+    </div>
+    <div class="carte">
+      <h2>Voix du patient</h2>
+      <p class="aide">Voix utilisée pour lire les réponses du patient. Ce sont les voix françaises installées sur cet ordinateur : la liste dépend de ton système et de ton navigateur (Edge en propose souvent davantage).</p>
+      <div class="form-voix">
+        <label>Voix <select id="reglage-voix"></select></label>
+        <label>Vitesse <span id="vitesse-valeur"></span><input type="range" id="reglage-vitesse" min="0.7" max="1.4" step="0.05"></label>
+        <button type="button" id="btn-ecouter">▶ Écouter</button>
+      </div>
+      <label class="case"><input type="checkbox" id="reglage-voix-active"> Lire les réponses à voix haute (par défaut)</label>
     </div>
     <div class="carte">
       <h2>Mes données</h2>

@@ -204,13 +204,31 @@ function importerAvecAvancement(fd, suivre) {
   });
 }
 
-function progression(pc, texte) {
-  const z = $("#import-progression");
+function barre(zoneSel, etatSel, pc, texte) {
+  const z = $(zoneSel);
   z.hidden = false;
   z.querySelector("i").style.width = pc + "%";
   z.querySelector(".barre").setAttribute("aria-valuenow", Math.round(pc));
   z.querySelector(".pourcent").textContent = Math.round(pc) + " %";
-  etat("#import-etat", texte);
+  etat(etatSel, texte);
+}
+const progression = (pc, texte) => barre("#import-progression", "#import-etat", pc, texte);
+
+// Attente d'une réponse de l'IA dont on ne connaît pas la durée : la barre avance vite puis ralentit,
+// avec les secondes écoulées. Renvoie une fonction qui arrête la barre (à 100 % si ok).
+function barreAttente(zoneSel, etatSel, texte, dureeTypique) {
+  const debut = Date.now();
+  const tic = () => {
+    const sec = Math.round((Date.now() - debut) / 1000);
+    barre(zoneSel, etatSel, 95 * (1 - Math.exp(-sec / dureeTypique)), `${texte}… ${sec} s`);
+  };
+  tic();
+  const minuteur = setInterval(tic, 1000);
+  return (ok, message) => {
+    clearInterval(minuteur);
+    if (ok) { barre(zoneSel, etatSel, 100, message || ""); setTimeout(() => ($(zoneSel).hidden = true), 1500); }
+    else $(zoneSel).hidden = true;
+  };
 }
 
 $("#form-import").addEventListener("submit", async (e) => {
@@ -258,21 +276,47 @@ $("#form-import").addEventListener("submit", async (e) => {
 // ---------------------------------------------------------------- voix du patient (synthèse vocale)
 let voixFr = [];
 let enParole = 0;
+const vitesseVoix = () => Number(localStorage.getItem("ecos_voix_vitesse") || 1);
 function chargerVoix() {
   voixFr = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("fr"));
-  const sel = $("#opt-voix-choix");
-  const avant = sel.value || localStorage.getItem("ecos_voix");
-  sel.innerHTML = voixFr.map((v) => `<option>${echap(v.name)}</option>`).join("") || "<option>(voix par défaut)</option>";
-  if (avant && voixFr.some((v) => v.name === avant)) sel.value = avant;
+  const options = voixFr.map((v) => `<option>${echap(v.name)}</option>`).join("") || "<option>(voix par défaut)</option>";
+  const choisie = localStorage.getItem("ecos_voix");
+  for (const sel of [$("#opt-voix-choix"), $("#reglage-voix")]) {
+    sel.innerHTML = options;
+    if (choisie && voixFr.some((v) => v.name === choisie)) sel.value = choisie;
+  }
 }
 if ("speechSynthesis" in window) { chargerVoix(); speechSynthesis.onvoiceschanged = chargerVoix; }
-$("#opt-voix-choix").onchange = (e) => localStorage.setItem("ecos_voix", e.target.value);
+// Choix de la voix : dans Réglages ou pendant la séance, les deux menus restent synchronisés.
+for (const sel of [$("#opt-voix-choix"), $("#reglage-voix")]) {
+  sel.onchange = (e) => { localStorage.setItem("ecos_voix", e.target.value); chargerVoix(); };
+}
+$("#reglage-vitesse").value = vitesseVoix();
+$("#vitesse-valeur").textContent = "×" + vitesseVoix().toFixed(2).replace(/0$/, "");
+$("#reglage-vitesse").oninput = (e) => {
+  localStorage.setItem("ecos_voix_vitesse", e.target.value);
+  $("#vitesse-valeur").textContent = "×" + Number(e.target.value).toFixed(2).replace(/0$/, "");
+};
+$("#reglage-voix-active").checked = localStorage.getItem("ecos_voix_active") !== "0";
+$("#opt-voix").checked = $("#reglage-voix-active").checked;
+$("#reglage-voix-active").onchange = (e) => { localStorage.setItem("ecos_voix_active", e.target.checked ? "1" : "0"); $("#opt-voix").checked = e.target.checked; };
+$("#btn-ecouter").onclick = () => {
+  if (!("speechSynthesis" in window)) return alert("Ce navigateur ne sait pas lire à voix haute : utilise Chrome ou Edge.");
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance("Bonjour docteur. J'ai mal à la poitrine depuis ce matin, et ça m'inquiète un peu.");
+  u.lang = "fr-FR";
+  u.rate = vitesseVoix();
+  const v = voixFr.find((v) => v.name === $("#reglage-voix").value);
+  if (v) u.voice = v;
+  speechSynthesis.speak(u);
+};
 
 function dire(texte) {
   const t = texte.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
   if (!t || !$("#opt-voix").checked || !("speechSynthesis" in window)) return;
   const u = new SpeechSynthesisUtterance(t);
   u.lang = "fr-FR";
+  u.rate = vitesseVoix();
   const v = voixFr.find((v) => v.name === $("#opt-voix-choix").value);
   if (v) u.voice = v;
   enParole++;
@@ -431,6 +475,8 @@ async function envoyer(texte) {
       const m = JSON.parse(meta);
       if (m.erreur) throw new Error(m.erreur);
       if (m.cout) $("#cout-seance").textContent = "Coût de la séance : " + coutTxt(m.cout);
+      $("#seance-ia").textContent = "Patient joué par " + seance.ia +
+        (m.secours ? ` — modèle surchargé, réponse de secours par ${m.secours}` : "");
     }
   } catch (err) {
     b.remove();
@@ -452,13 +498,15 @@ $("#btn-terminer").onclick = async () => {
   if (!confirm("Terminer la station et lancer la correction ?")) return;
   quitterSeance();
   $("#btn-terminer").disabled = true;
-  etat("#fin-etat", "Correction en cours… (20 à 60 secondes)");
+  const nomIA = (seance.ia || "l'IA").split(" · ")[0];
+  const fin = barreAttente("#fin-progression", "#fin-etat", `Correction par ${nomIA} (en général 20 à 60 secondes)`, 30);
   try {
     const s = await api(`/api/seances/${seance.id}/terminer`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conclusion: $("#conclusion").value }),
     });
+    fin(true, "Correction prête");
     afficherCorrection(s);
-  } catch (err) { etat("#fin-etat", err.message + " — tu peux réessayer.", true); seanceFinie = false; }
+  } catch (err) { fin(false); etat("#fin-etat", err.message + " — tu peux réessayer.", true); seanceFinie = false; }
   $("#btn-terminer").disabled = false;
 };
 
@@ -499,9 +547,9 @@ async function chargerCarnet() {
 }
 $("#btn-synthese").onclick = async () => {
   $("#btn-synthese").disabled = true;
-  etat("#synthese-etat", "Analyse de tes séances…");
-  try { await api("/api/carnet/synthese", { method: "POST" }); etat("#synthese-etat", ""); chargerCarnet(); }
-  catch (err) { etat("#synthese-etat", err.message, true); }
+  const fin = barreAttente("#synthese-progression", "#synthese-etat", "Analyse de tes séances (en général 10 à 30 secondes)", 15);
+  try { await api("/api/carnet/synthese", { method: "POST" }); fin(true, ""); chargerCarnet(); }
+  catch (err) { fin(false); etat("#synthese-etat", err.message, true); }
   $("#btn-synthese").disabled = false;
 };
 
