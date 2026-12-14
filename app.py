@@ -36,7 +36,7 @@ PATIENT_EFFORT = os.environ.get("ECOS_PATIENT_EFFORT", "low")
 CORRECTION_EFFORT = os.environ.get("ECOS_CORRECTION_EFFORT", "high")
 DEMO = os.environ.get("ECOS_DEMO") == "1"
 
-VERSION = "1.2"
+VERSION = "1.3"
 NOM_APPLI = "Mes Patients ECOS"
 
 
@@ -499,7 +499,18 @@ def nom_dossier(nom: Optional[str]) -> str:
 
 
 def tous_scenarios(d: Path) -> list:
-    return [lire(p) for p in (d / "scenarios").glob("*.json")]
+    """Scénarios de l'étudiant, avec combien de fois chacun a été fait (séance terminée et corrigée)."""
+    faites = {}
+    for p in (d / "seances").glob("*.json"):
+        se = lire(p)
+        if se.get("statut") == "terminee":
+            f = faites.setdefault(se["scenario_id"], {"nb_faites": 0, "faite_le": 0})
+            f["nb_faites"] += 1
+            f["faite_le"] = max(f["faite_le"], se["debut"])
+    scns = [lire(p) for p in (d / "scenarios").glob("*.json")]
+    for s in scns:
+        s.update(faites.get(s["id"], {"nb_faites": 0, "faite_le": None}))
+    return scns
 
 
 def dossiers_vides(d: Path) -> list:
@@ -645,9 +656,10 @@ class NouvelleSeance(BaseModel):
     scenario_id: str = ""
     hasard: bool = False          # tirer un scénario au sort…
     dossier: Optional[str] = None  # …dans ce dossier ("" = non classés), ou dans tous si None
+    max_faites: Optional[int] = None  # …parmi les stations faites au plus ce nombre de fois (0 = jamais faites)
 
 
-def tirer_au_sort(d: Path, dossier_choisi: Optional[str]) -> dict:
+def tirer_au_sort(d: Path, dossier_choisi: Optional[str], max_faites: Optional[int] = None) -> dict:
     """Tire un scénario au hasard, en privilégiant ceux pratiqués le moins récemment."""
     scns = tous_scenarios(d)
     if dossier_choisi is not None:
@@ -655,6 +667,12 @@ def tirer_au_sort(d: Path, dossier_choisi: Optional[str]) -> dict:
     if not scns:
         raise HTTPException(400, "Aucun scénario dans ce dossier." if dossier_choisi is not None
                             else "Aucun scénario : importe d'abord une fiche.")
+    if max_faites is not None:
+        scns = [s for s in scns if s["nb_faites"] <= max_faites]
+        if not scns:
+            raise HTTPException(400, "Tu as déjà fait toutes ces stations." if max_faites == 0 else
+                                f"Toutes ces stations ont déjà été faites plus de {max_faites} fois : "
+                                "choisis un autre réglage pour le tirage.")
     derniere = {}
     for p in (d / "seances").glob("*.json"):
         se = lire(p)
@@ -676,7 +694,7 @@ class Fin(BaseModel):
 def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
     d = dossier(x_etudiant)
     if body.hasard:
-        scn = tirer_au_sort(d, body.dossier)
+        scn = tirer_au_sort(d, body.dossier, body.max_faites)
     else:
         scn = lire(d / "scenarios" / f"{ident_ok(body.scenario_id)}.json")
     r = reglages()

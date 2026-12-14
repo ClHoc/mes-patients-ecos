@@ -59,6 +59,20 @@ $("#form-login").addEventListener("submit", (e) => {
 // ---------------------------------------------------------------- scénarios
 const NON_CLASSES = "Non classés";
 let hasardChoix = "*";  // « Tirer parmi » : "*" = tous les dossiers
+$("#hasard-faites").value = localStorage.getItem("ecos_hasard_faites") || "";
+$("#hasard-faites").addEventListener("change", (e) => localStorage.setItem("ecos_hasard_faites", e.target.value));
+$("#tri-scenarios").value = localStorage.getItem("ecos_tri") || "recents";
+$("#tri-scenarios").addEventListener("change", (e) => { localStorage.setItem("ecos_tri", e.target.value); chargerScenarios(); });
+const TRIS = {
+  recents: (a, b) => b.cree_le - a.cree_le,
+  jamais: (a, b) => a.nb_faites - b.nb_faites || (a.faite_le || 0) - (b.faite_le || 0) || a.titre.localeCompare(b.titre, "fr"),
+  plus: (a, b) => b.nb_faites - a.nb_faites || a.titre.localeCompare(b.titre, "fr"),
+  titre: (a, b) => a.titre.localeCompare(b.titre, "fr"),
+};
+const dateCourte = (t) => new Date(t * 1000).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
+const badgeFaites = (s) => s.nb_faites
+  ? `<span class="badge fait">Faite ${s.nb_faites} fois</span> <span class="meta">dernière le ${dateCourte(s.faite_le)}</span>`
+  : '<span class="badge jamais">Jamais faite</span>';
 $("#hasard-dossier").addEventListener("change", (e) => (hasardChoix = e.target.value));
 let dossiersOuverts = JSON.parse(localStorage.getItem("ecos_dossiers_fermes") || "[]");  // noms des dossiers repliés
 const optionsDossiers = (dossiers, choisi, extra = "") => extra +
@@ -87,7 +101,7 @@ async function chargerScenarios() {
     if (nbNC) groupes.push("");
     zone.innerHTML = "";
     for (const g of groupes) {
-      const contenu = scns.filter((s) => (s.dossier || "") === g);
+      const contenu = scns.filter((s) => (s.dossier || "") === g).sort(TRIS[$("#tri-scenarios").value] || TRIS.recents);
       const det = document.createElement("details");
       det.className = "dossier";
       det.open = !dossiersOuverts.includes(g);
@@ -116,7 +130,7 @@ async function chargerScenarios() {
       const ul = det.querySelector("ul");
       for (const s of contenu) {
         const li = document.createElement("li");
-        li.innerHTML = `<div><strong>${echap(s.titre)}</strong><div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}</div></div>
+        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}</div></div>
           <div class="actions"><button class="principal">Lancer</button><select title="Ranger dans un dossier" aria-label="Dossier">${optionsDossiers(dossiers, s.dossier || "")}</select><button title="Supprimer">🗑</button></div>`;
         const [lancer, suppr] = li.querySelectorAll("button");
         lancer.onclick = () => lancerSeance(s.id);
@@ -143,7 +157,8 @@ $("#btn-nouveau-dossier").onclick = async () => {
 $("#form-hasard").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = $("#hasard-dossier").value;
-  lancerSeance(null, v === "*" ? null : v);
+  const f = $("#hasard-faites").value;
+  lancerSeance(null, v === "*" ? null : v, f === "" ? null : Number(f));
 });
 
 // Import avec avancement : envoi des fichiers (pourcentage réel), lecture fichier par fichier,
@@ -345,8 +360,8 @@ function bulle(role, texte) {
 }
 
 // scenarioId null = tirage au sort, dans le dossier donné (undefined/null = tous, "" = non classés)
-async function lancerSeance(scenarioId, dossierHasard) {
-  const corps = scenarioId ? { scenario_id: scenarioId } : { hasard: true, dossier: dossierHasard ?? null };
+async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
+  const corps = scenarioId ? { scenario_id: scenarioId } : { hasard: true, dossier: dossierHasard ?? null, max_faites: maxFaites ?? null };
   try {
     seance = await api("/api/seances", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
   } catch (err) { alert(err.message); return majBandeauCle(); }

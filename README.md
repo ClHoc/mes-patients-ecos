@@ -57,7 +57,8 @@ Les clés sont enregistrées en clair dans `data/reglages.json`, sur ton PC uniq
 ## Dossiers et station au hasard
 
 - **Dossiers** : dans **Scénarios**, clique sur **Nouveau dossier** (par exemple « Cardiologie » ou « DFASM 2 »). Choisis le dossier au moment d'importer une fiche, ou déplace un scénario avec le menu à côté de « Lancer ». Supprimer un dossier ne supprime pas ses scénarios : ils passent dans « Non classés ».
-- **Station au hasard** : en haut de la page Scénarios, choisis **Tous les dossiers** ou un dossier précis, puis **Tirer une station**. Comme le jour de l'examen, tu découvres la station avec sa consigne ; son titre n'apparaît qu'à la correction. Le tirage évite les stations que tu as faites le plus récemment.
+- **Faites ou non** : chaque scénario indique « Jamais faite » ou « Faite 2 fois », avec la date de la dernière séance. Le menu en haut de « Mes scénarios » les classe : importés récemment, jamais faits d'abord, les plus faits d'abord, ou par ordre alphabétique. Une séance compte quand elle est terminée et corrigée.
+- **Station au hasard** : en haut de la page Scénarios, choisis **Tous les dossiers** ou un dossier précis, et si tu veux, les stations **jamais faites** ou faites **1, 2 ou 3 fois au plus**. Clique ensuite sur **Tirer une station**. Comme le jour de l'examen, tu découvres la station avec sa consigne ; son titre n'apparaît qu'à la correction. Le tirage évite aussi les stations que tu as faites le plus récemment.
 
 ## Couleurs
 

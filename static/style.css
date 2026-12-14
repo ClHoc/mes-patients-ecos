@@ -142,3 +142,12 @@ body, .carte, header, button, input, select, textarea { transition: background-c
 .progression .barre { flex: 1; height: 10px; border-radius: 5px; background: var(--bulle); border: 1px solid var(--bord); overflow: hidden; }
 .progression .barre i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 5px; transition: width .4s ease; }
 .progression .pourcent { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--doux); font-size: .9rem; }
+
+/* Stations faites ou non */
+.badge { display: inline-block; font-size: .75rem; font-weight: 600; padding: 1px 8px; border-radius: 10px; vertical-align: 2px; white-space: nowrap; }
+.badge.jamais { background: var(--accent-fond); color: var(--accent-texte, var(--accent)); }
+.badge.fait { background: var(--bulle); color: var(--doux); border: 1px solid var(--bord); }
+#hasard-faites { flex: 0 1 210px; min-width: 0; }
+#tri-scenarios { padding: 6px 8px; font-size: .9rem; max-width: 100%; }
+.progression[hidden] { display: none; }
+.ligne-titre { flex-wrap: wrap; }

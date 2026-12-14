@@ -42,6 +42,13 @@
       <p class="aide">Comme le jour de l'examen : tu découvres la station en même temps que la consigne. Le titre est révélé à la correction.</p>
       <form id="form-hasard">
         <select id="hasard-dossier" aria-label="Tirer parmi"></select>
+        <select id="hasard-faites" aria-label="Stations déjà faites">
+          <option value="">Faites ou non</option>
+          <option value="0">Jamais faites</option>
+          <option value="1">Faites 1 fois au plus</option>
+          <option value="2">Faites 2 fois au plus</option>
+          <option value="3">Faites 3 fois au plus</option>
+        </select>
         <button class="principal">🎲 Tirer une station</button>
       </form>
       <p id="hasard-etat" class="etat"></p>
@@ -63,7 +70,15 @@
     <div class="carte">
       <div class="ligne-titre">
         <h2>Mes scénarios</h2>
-        <button id="btn-nouveau-dossier">📁 Nouveau dossier</button>
+        <div class="boutons">
+          <select id="tri-scenarios" aria-label="Classer les scénarios">
+            <option value="recents">Importés récemment</option>
+            <option value="jamais">Jamais faits d'abord</option>
+            <option value="plus">Les plus faits d'abord</option>
+            <option value="titre">Ordre alphabétique</option>
+          </select>
+          <button id="btn-nouveau-dossier">📁 Nouveau dossier</button>
+        </div>
       </div>
       <p class="aide">Range tes scénarios par matière, par année… Choisis le dossier d'un scénario avec le menu à côté de « Lancer ».</p>
       <div id="liste-scenarios"></div>
