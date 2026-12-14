@@ -57,6 +57,7 @@ $("#form-login").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- scénarios
+const DOSSIER_AUTO = "__auto__";  // à l'import : dossier de la matière, choisi par l'application
 const NON_CLASSES = "Non classés";
 let hasardChoix = "*";  // « Tirer parmi » : "*" = tous les dossiers
 $("#hasard-faites").value = localStorage.getItem("ecos_hasard_faites") || "";
@@ -84,8 +85,11 @@ async function chargerScenarios() {
   try {
     const [scns, dossiers] = await Promise.all([api("/api/scenarios"), api("/api/dossiers")]);
     // Menus « Ranger dans » et « Tirer parmi » (on garde le choix en cours)
-    const imp = $("#import-dossier").value;
-    $("#import-dossier").innerHTML = optionsDossiers(dossiers, dossiers.some((d) => d.nom === imp) ? imp : "");
+    // « Automatique » range chaque station dans le dossier de sa matière ; ce choix est retenu d'une fois sur l'autre.
+    const imp = $("#import-dossier").value || (localStorage.getItem("ecos_import_auto") === "1" ? DOSSIER_AUTO : "");
+    $("#import-dossier").innerHTML = `<option value="${DOSSIER_AUTO}">✨ Automatique (par matière)</option>` +
+      optionsDossiers(dossiers, dossiers.some((d) => d.nom === imp) ? imp : "");
+    if (imp === DOSSIER_AUTO) $("#import-dossier").value = DOSSIER_AUTO;
     const nbNC = scns.filter((s) => !s.dossier).length;
     $("#hasard-dossier").innerHTML = `<option value="*">Tous les dossiers (${scns.length})</option>` +
       dossiers.map((d) => `<option value="${echap(d.nom)}">${echap(d.nom)} (${d.nb})</option>`).join("") +
@@ -145,6 +149,29 @@ async function chargerScenarios() {
     }
   } catch (err) { zone.innerHTML = `<p class="etat erreur">${echap(err.message)}</p>`; }
 }
+
+$("#import-dossier").addEventListener("change", (e) => localStorage.setItem("ecos_import_auto", e.target.value === DOSSIER_AUTO ? "1" : "0"));
+
+// Range d'un coup les stations non classées dans un dossier par matière (Cardiologie, Pédiatrie…).
+$("#btn-classer").onclick = async () => {
+  const b = $("#btn-classer");
+  b.disabled = true;
+  try {
+    let r = await api("/api/scenarios/classer", { method: "POST", headers: JSONH, body: JSON.stringify({ tous: false }) });
+    if (!r.classes.length && !r.sans_matiere &&
+        confirm("Toutes tes stations sont déjà dans un dossier.\n\nVeux-tu les reclasser toutes par matière ? Celles que tu as rangées à la main seront déplacées.")) {
+      r = await api("/api/scenarios/classer", { method: "POST", headers: JSONH, body: JSON.stringify({ tous: true }) });
+    }
+    const n = r.classes.length;
+    const parDossier = {};
+    r.classes.forEach((c) => (parDossier[c.dossier] = (parDossier[c.dossier] || 0) + 1));
+    const detail = Object.entries(parDossier).map(([d, k]) => `${d} (${k})`).join(", ");
+    etat("#classer-etat", (n ? `${n} station${n > 1 ? "s classées" : " classée"} : ${detail}.` : "Aucune station à classer.") +
+      (r.sans_matiere ? ` ${r.sans_matiere} sans matière reconnue, laissée${r.sans_matiere > 1 ? "s" : ""} en place.` : ""));
+    chargerScenarios();
+  } catch (err) { etat("#classer-etat", err.message, true); }
+  b.disabled = false;
+};
 
 $("#btn-nouveau-dossier").onclick = async () => {
   const nom = prompt("Nom du dossier (par exemple « Cardiologie » ou « DFASM 2 ») :");
@@ -231,46 +258,77 @@ function barreAttente(zoneSel, etatSel, texte, dureeTypique) {
   };
 }
 
-$("#form-import").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const fichiers = $("#fichiers").files;
-  if (!fichiers.length) return;
+// Plusieurs fichiers : soit une station par fichier (plusieurs fiches PDF ou Word), soit les pages d'une seule
+// station (photos). Le menu n'apparaît que s'il y a plusieurs fichiers ; il est préréglé selon leur type.
+function majModeImport() {
+  const fichiers = [...$("#fichiers").files];
+  $("#import-mode").closest("label").hidden = fichiers.length < 2;
+  if (fichiers.length >= 2) $("#import-mode").value = fichiers.every((f) => f.type.startsWith("image/")) ? "une" : "chacun";
+}
+$("#fichiers").addEventListener("change", majModeImport);
+majModeImport();
+
+// Importe un groupe de fichiers comme UNE station. suivre(part de 0 à 1, texte) ; renvoie le scénario.
+async function importerUneStation(fichiers, dossierCible, suivre) {
   const fd = new FormData();
   for (const f of fichiers) fd.append("fichiers", f);
-  fd.append("dossier_cible", $("#import-dossier").value);
-  $("#btn-import").disabled = true;
-  let minuteur = null;
+  fd.append("dossier_cible", dossierCible);
   const n = fichiers.length, pluriel = n > 1 ? "s" : "";
-  progression(0, `Envoi de ${n} fichier${pluriel}…`);
+  let minuteur = null;
   try {
-    const s = await importerAvecAvancement(fd, (ev) => {
+    return await importerAvecAvancement(fd, (ev) => {
       if (ev.etape === "envoi") {
-        progression(30 * ev.fait / ev.total, `Envoi de ${n} fichier${pluriel}…`);
+        suivre(0.3 * ev.fait / ev.total, `Envoi de ${n} fichier${pluriel}…`);
       } else if (ev.etape === "lecture") {
-        progression(30 + 20 * ev.fait / ev.total, `Lecture des fichiers : ${ev.fait} / ${ev.total} (${ev.fichier})`);
+        suivre(0.3 + 0.2 * ev.fait / ev.total, `Lecture des fichiers : ${ev.fait} / ${ev.total} (${ev.fichier})`);
       } else if (ev.etape === "analyse") {
         const debut = Date.now();
         const tic = () => {
           const sec = Math.round((Date.now() - debut) / 1000);
           // 50 % → 95 % : avance vite au début puis ralentit (on ne connaît pas la durée exacte)
-          progression(50 + 45 * (1 - Math.exp(-sec / 25)),
+          suivre(0.5 + 0.45 * (1 - Math.exp(-sec / 25)),
             `Analyse du scénario par ${ev.ia}… ${sec} s (en général 10 à 60 secondes${n > 3 ? ", un peu plus avec beaucoup de pages" : ""})`);
         };
         tic();
         minuteur = setInterval(tic, 1000);
       }
     });
-    clearInterval(minuteur);
-    progression(100, `Scénario importé : ${s.titre}`);
-    $("#fichiers").value = "";
-    chargerScenarios();
-    setTimeout(() => ($("#import-progression").hidden = true), 4000);
-  } catch (err) {
-    clearInterval(minuteur);
-    $("#import-progression").hidden = true;
-    etat("#import-etat", err.message, true);
+  } finally { clearInterval(minuteur); }
+}
+
+$("#form-import").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fichiers = [...$("#fichiers").files];
+  if (!fichiers.length) return;
+  const dossierCible = $("#import-dossier").value;
+  // Une station par fichier, ou tous les fichiers pour une seule station.
+  const lots = fichiers.length > 1 && $("#import-mode").value === "chacun" ? fichiers.map((f) => [f]) : [fichiers];
+  $("#btn-import").disabled = true;
+  const reussis = [], echecs = [];
+  for (const [i, lot] of lots.entries()) {
+    const prefixe = lots.length > 1 ? `Station ${i + 1} / ${lots.length} (${lot[0].name}) — ` : "";
+    progression(100 * i / lots.length, prefixe + "Envoi…");
+    try {
+      const s = await importerUneStation(lot, dossierCible, (part, texte) => progression(100 * (i + part) / lots.length, prefixe + texte));
+      reussis.push(s.titre);
+      chargerScenarios();
+    } catch (err) {
+      echecs.push(`${lot[0].name} : ${err.message}`);
+    }
   }
   $("#btn-import").disabled = false;
+  $("#fichiers").value = "";
+  majModeImport();
+  const bilan = reussis.length > 1 ? `${reussis.length} stations importées : ${reussis.join(" ; ")}`
+    : reussis.length ? `Scénario importé : ${reussis[0]}` : "";
+  if (!echecs.length) {
+    progression(100, bilan);
+    setTimeout(() => ($("#import-progression").hidden = true), 4000);
+  } else {
+    $("#import-progression").hidden = true;
+    const rate = (echecs.length > 1 ? `${echecs.length} fichiers n'ont pas pu être importés` : "Import impossible") + " — " + echecs.join(" | ");
+    etat("#import-etat", (bilan ? bilan + ". " : "") + rate, true);
+  }
 });
 
 // ---------------------------------------------------------------- voix du patient (synthèse vocale)
@@ -755,19 +813,132 @@ function afficherCorrection(s) {
 }
 
 // ---------------------------------------------------------------- carnet
+let carnetSeances = [];
+const pc = (s) => (s.note_max ? Math.round(100 * s.note / s.note_max) : 0);
+const FILTRES = ["#f-texte", "#f-dossier", "#f-periode", "#f-note", "#f-diag"];
+
 async function chargerCarnet() {
   try {
     const c = await api("/api/carnet");
     $("#carnet-cout").textContent = "Coût IA cumulé : " + coutTxt(c.cout);
     $("#carnet-synthese").textContent = c.synthese ? c.synthese.texte : "Pas encore de synthèse. Fais quelques séances puis clique sur le bouton.";
-    $("#carnet-table tbody").innerHTML = c.seances.map((s) =>
-      `<tr data-id="${s.id}" style="cursor:pointer"><td>${dateFr(s.date)}</td><td>${echap(s.titre)}${s.dossier || s.hasard ? `<div class="meta">${[s.dossier && "📁 " + echap(s.dossier), s.hasard && "🎲 au hasard"].filter(Boolean).join(" · ")}</div>` : ""}</td><td>${s.note}/${s.note_max}</td>
-       <td class="${s.diagnostic_correct ? "ok" : "ko"}">${s.diagnostic_correct ? "✔" : "✘"}</td><td>${echap(s.notions_a_reviser.slice(0, 2).join(" ; "))}</td></tr>`).join("")
-      || "<tr><td colspan='5' class='aide'>Aucune séance terminée.</td></tr>";
-    document.querySelectorAll("#carnet-table tbody tr[data-id]").forEach((tr) =>
-      (tr.onclick = async () => afficherCorrection(await api(`/api/seances/${tr.dataset.id}`))));
+    carnetSeances = c.seances;
+    // Menu des dossiers : ceux où il y a des séances (on garde le choix en cours)
+    const choisi = $("#f-dossier").value;
+    const noms = [...new Set(carnetSeances.map((s) => s.dossier).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+    $("#f-dossier").innerHTML = `<option value="*">Tous</option>` + noms.map((n) => `<option value="${echap(n)}">${echap(n)}</option>`).join("") +
+      (carnetSeances.some((s) => !s.dossier) && noms.length ? `<option value="">${NON_CLASSES}</option>` : "");
+    $("#f-dossier").value = [...$("#f-dossier").options].some((o) => o.value === choisi) ? choisi : "*";
+    rendreCarnet();
   } catch (err) { $("#carnet-synthese").textContent = err.message; }
 }
+
+function seancesFiltrees() {
+  const texte = $("#f-texte").value.trim().toLowerCase(), dossier = $("#f-dossier").value;
+  const jours = Number($("#f-periode").value), note = $("#f-note").value, diag = $("#f-diag").value;
+  const depuis = jours ? Date.now() / 1000 - jours * 86400 : 0;
+  const liste = carnetSeances.filter((s) =>
+    (!texte || [s.titre, s.dossier, s.matiere, ...s.notions_a_reviser, ...s.questions_oubliees].join(" ").toLowerCase().includes(texte)) &&
+    (dossier === "*" || s.dossier === dossier) &&
+    s.date >= depuis &&
+    (!note || (note === "bas" ? pc(s) < 50 : note === "moyen" ? pc(s) >= 50 && pc(s) <= 75 : pc(s) > 75)) &&
+    (!diag || s.diagnostic_correct === (diag === "ok")));
+  const tris = { recent: (a, b) => b.date - a.date, ancien: (a, b) => a.date - b.date, mieux: (a, b) => pc(b) - pc(a) || b.date - a.date, moins: (a, b) => pc(a) - pc(b) || b.date - a.date };
+  return liste.sort(tris[$("#f-tri").value]);
+}
+
+function rendreCarnet() {
+  const liste = seancesFiltrees(), n = liste.length;
+  const filtre = $("#f-texte").value.trim() || $("#f-dossier").value !== "*" || $("#f-periode").value || $("#f-note").value || $("#f-diag").value;
+  $("#filtres-effacer").hidden = !filtre;
+
+  // Chiffres clés des séances affichées
+  const moyenne = n ? Math.round(liste.reduce((t, s) => t + pc(s), 0) / n) : 0;
+  const trouves = liste.filter((s) => s.diagnostic_correct).length;
+  const duree = n ? Math.round(liste.reduce((t, s) => t + s.duree_s, 0) / n) : 0;
+  const tuile = (valeur, nom) => `<div class="chiffre"><strong>${valeur}</strong><span>${nom}</span></div>`;
+  $("#carnet-chiffres").innerHTML = !carnetSeances.length ? "" :
+    tuile(n + (filtre ? ` <small>sur ${carnetSeances.length}</small>` : ""), n > 1 ? "séances" : "séance") +
+    (n ? tuile(moyenne + " %", "note moyenne") + tuile(`${trouves} / ${n}`, "diagnostics trouvés") +
+      tuile(`${Math.floor(duree / 60)} min ${String(duree % 60).padStart(2, "0")}`, "durée moyenne") : "");
+
+  rendreEvolution([...liste].sort((a, b) => a.date - b.date));
+
+  // Ce qui revient le plus souvent, et les résultats par matière
+  const compter = (cle) => {
+    const c = new Map();
+    liste.forEach((s) => s[cle].forEach((x) => { const k = x.trim(); if (k) c.set(k, (c.get(k) || 0) + 1); }));
+    return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  };
+  const bloc = (titre, lignes) => (lignes.length ? `<div><h4>${titre}</h4><ul class="compact">${lignes.join("")}</ul></div>` : "");
+  const notions = compter("notions_a_reviser").map(([x, k]) => `<li>${echap(x)}${k > 1 ? ` <span class="meta">× ${k}</span>` : ""}</li>`);
+  const parMatiere = new Map();
+  liste.forEach((s) => { const m = s.matiere || s.dossier || NON_CLASSES; parMatiere.set(m, [...(parMatiere.get(m) || []), pc(s)]); });
+  const matieres = [...parMatiere.entries()].map(([m, notes]) => [m, notes.length, Math.round(notes.reduce((a, b) => a + b, 0) / notes.length)])
+    .sort((a, b) => a[2] - b[2])
+    .map(([m, k, moy]) => `<li>${echap(m)} : <strong>${moy} %</strong> <span class="meta">(${k} séance${k > 1 ? "s" : ""})</span></li>`);
+  $("#carnet-analyse").innerHTML = n < 2 ? "" :
+    bloc("Notions à réviser qui reviennent le plus", notions) + bloc("Note moyenne par matière, de la plus faible à la plus forte", parMatiere.size > 1 ? matieres : []);
+
+  $("#carnet-table tbody").innerHTML = liste.map((s) =>
+    `<tr data-id="${s.id}"><td>${dateFr(s.date)}</td>
+      <td>${echap(s.titre)}<div class="meta">${[s.dossier && "📁 " + echap(s.dossier), s.hasard && "🎲 au hasard", s.en_direct && "🎙 en direct"].filter(Boolean).join(" · ")}</div></td>
+      <td class="note-cellule">${s.note}/${s.note_max}<div class="jauge" title="${pc(s)} %"><i style="width:${pc(s)}%"></i></div></td>
+      <td class="${s.diagnostic_correct ? "ok" : "ko"}">${s.diagnostic_correct ? "✔ trouvé" : "✘ manqué"}</td>
+      <td>${echap(s.notions_a_reviser.slice(0, 2).join(" ; "))}</td>
+      <td class="actions-seance">${s.scenario_existe ? `<button type="button" data-refaire="${s.scenario_id}" title="Refaire cette station">↻ Refaire</button>` : ""}<button type="button" data-supprimer="${s.id}" title="Retirer cette séance de l'historique" aria-label="Supprimer la séance">🗑</button></td></tr>`).join("")
+    || `<tr><td colspan="6" class="aide">${carnetSeances.length ? "Aucune séance ne correspond à ces filtres." : "Aucune séance terminée."}</td></tr>`;
+  document.querySelectorAll("#carnet-table tbody tr[data-id]").forEach((tr) => {
+    tr.onclick = async (e) => {
+      const b = e.target.closest("button");
+      if (b && b.dataset.refaire) return lancerSeance(b.dataset.refaire);
+      if (b && b.dataset.supprimer) {
+        if (!confirm("Retirer cette séance de ton historique ? Sa correction sera effacée définitivement.")) return;
+        try { await api(`/api/seances/${b.dataset.supprimer}`, { method: "DELETE" }); } catch (err) { return alert(err.message); }
+        return chargerCarnet();
+      }
+      afficherCorrection(await api(`/api/seances/${tr.dataset.id}`));
+    };
+  });
+}
+
+// Courbe des notes (une seule série) : ligne fine, un point par séance, détail au survol.
+function rendreEvolution(chrono) {
+  const fig = $("#carnet-evolution"), svg = fig.querySelector("svg"), bulle = $("#evolution-bulle");
+  fig.hidden = chrono.length < 3;
+  bulle.hidden = true;
+  if (fig.hidden) return;
+  // Le dessin prend la largeur réelle de la page, pour ne déformer ni les points ni les textes.
+  const L = Math.max(280, Math.round(svg.getBoundingClientRect().width) || 600), H = 150, gauche = 38, droite = 12, haut = 10, bas = 18;
+  svg.setAttribute("viewBox", `0 0 ${L} ${H}`);
+  const x = (i) => gauche + (L - gauche - droite) * (chrono.length === 1 ? 0.5 : i / (chrono.length - 1));
+  const y = (v) => haut + (H - haut - bas) * (1 - v / 100);
+  const grille = [0, 50, 100].map((v) =>
+    `<line class="grille" x1="${gauche}" x2="${L - droite}" y1="${y(v)}" y2="${y(v)}"/><text class="axe" x="${gauche - 6}" y="${y(v) + 4}" text-anchor="end">${v} %</text>`).join("");
+  const points = chrono.map((s, i) => `${x(i)},${y(pc(s))}`).join(" ");
+  svg.innerHTML = grille + `<polyline class="ligne" points="${points}"/>` +
+    chrono.map((s, i) => `<circle class="point" cx="${x(i)}" cy="${y(pc(s))}" r="4"/><circle class="cible" data-i="${i}" cx="${x(i)}" cy="${y(pc(s))}" r="14" tabindex="0"/>`).join("");
+  const montrerPoint = (c) => {
+    const s = chrono[Number(c.dataset.i)], cadre = svg.getBoundingClientRect();
+    bulle.innerHTML = `<strong>${pc(s)} %</strong> (${s.note}/${s.note_max})<br>${echap(s.titre)}<br><span class="meta">${dateFr(s.date)}</span>`;
+    bulle.hidden = false;
+    const px = (Number(c.getAttribute("cx")) / L) * cadre.width, py = (Number(c.getAttribute("cy")) / H) * cadre.height;
+    bulle.style.left = Math.max(0, Math.min(cadre.width - bulle.offsetWidth, px - bulle.offsetWidth / 2)) + "px";
+    bulle.style.top = (py > bulle.offsetHeight + 14 ? py - bulle.offsetHeight - 12 : py + 14) + "px";
+  };
+  svg.querySelectorAll(".cible").forEach((c) => {
+    c.onmouseenter = c.onfocus = () => montrerPoint(c);
+    c.onmouseleave = c.onblur = () => (bulle.hidden = true);
+    c.onclick = async () => afficherCorrection(await api(`/api/seances/${chrono[Number(c.dataset.i)].id}`));
+  });
+}
+
+window.addEventListener("resize", () => { if (!$("#vue-carnet").hidden) rendreCarnet(); });
+for (const sel of [...FILTRES, "#f-tri"]) $(sel).addEventListener(sel === "#f-texte" ? "input" : "change", rendreCarnet);
+$("#filtres-effacer").onclick = () => {
+  $("#f-texte").value = ""; $("#f-dossier").value = "*"; $("#f-periode").value = ""; $("#f-note").value = ""; $("#f-diag").value = "";
+  rendreCarnet();
+};
 $("#btn-synthese").onclick = async () => {
   $("#btn-synthese").disabled = true;
   const fin = barreAttente("#synthese-progression", "#synthese-etat", "Analyse de tes séances (en général 10 à 30 secondes)", 15);

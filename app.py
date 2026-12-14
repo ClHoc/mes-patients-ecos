@@ -569,6 +569,47 @@ def nom_dossier(nom: Optional[str]) -> str:
     return nom
 
 
+# ---- Classement automatique par matière ------------------------------------
+# Nom du dossier -> mots qui le désignent dans la « spécialité » notée par l'IA à l'import (sans accents).
+MATIERES = {
+    "Cardiologie": ["cardio"], "Pneumologie": ["pneumo"], "Gastro-entérologie": ["gastro", "hepato", "digestif"],
+    "Neurologie": ["neurolog", "neuro-vasculaire", "neurovasculaire"], "Pédiatrie": ["pediatr", "neonat"],
+    "Gynécologie-obstétrique": ["gyneco", "obstetri"], "Urologie": ["urolog"], "Néphrologie": ["nephro"],
+    "Endocrinologie": ["endocrin", "diabet", "nutrition"], "Rhumatologie": ["rhumato"], "Dermatologie": ["dermato"],
+    "ORL": ["orl", "oto-rhino", "otorhino"], "Ophtalmologie": ["ophtalmo"], "Psychiatrie": ["psychiatr", "addicto"],
+    "Gériatrie": ["geriatr"], "Infectiologie": ["infectio", "maladies infectieuses"], "Hématologie": ["hemato"],
+    "Cancérologie": ["cancero", "oncolog"], "Orthopédie": ["orthoped", "traumato"],
+    "Médecine vasculaire": ["vasculaire", "angiolog"], "Anesthésie-réanimation": ["reanimation", "anesthes"],
+    "Médecine interne": ["medecine interne", "immunolog"], "Douleur et soins palliatifs": ["palliatif", "douleur"],
+    "Santé publique": ["sante publique", "medecine legale", "medecine du travail", "ethique"],
+    "Chirurgie": ["chirurgi"],
+    # Matières générales : retenues seulement si aucune spécialité d'organe n'est citée.
+    "Urgences": ["urgence"], "Médecine générale": ["medecine generale", "generaliste", "soins primaires"],
+}
+MATIERES_GENERALES = {"Urgences", "Médecine générale"}
+
+
+def sans_accents(t: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(c)).lower()
+
+
+def matiere_de(scn: dict, existants: list) -> str:
+    """Dossier « matière » d'un scénario, d'après sa spécialité : la première spécialité d'organe citée,
+    sinon une matière générale, sinon le premier terme tel quel. Reprend un dossier existant de même nom."""
+    texte = sans_accents(scn.get("specialite", ""))
+    trouvees = sorted((min(texte.find(m) for m in mots if m in texte), nom)
+                      for nom, mots in MATIERES.items() if any(m in texte for m in mots))
+    precises = [nom for _, nom in trouvees if nom not in MATIERES_GENERALES]
+    if precises:
+        nom = precises[0]
+    elif trouvees:
+        nom = trouvees[0][1]
+    else:
+        nom = re.split(r"[/,;(]", scn.get("specialite", ""))[0].strip()[:60]
+        nom = "" if sans_accents(nom) in ("", "non precise") else nom[:1].upper() + nom[1:]
+    return next((e for e in existants if sans_accents(e) == sans_accents(nom)), nom)
+
+
 def tous_scenarios(d: Path) -> list:
     """Scénarios de l'étudiant, avec combien de fois chacun a été fait (séance terminée et corrigée)."""
     faites = {}
@@ -666,6 +707,37 @@ def deplacer_scenario(sid: str, body: Deplacement, x_etudiant: Optional[str] = H
     return s
 
 
+class Classement(BaseModel):
+    tous: bool = False  # False : seulement les scénarios non classés
+
+
+@app.post("/api/scenarios/classer")
+def classer_scenarios(body: Classement, x_etudiant: Optional[str] = Header(None)):
+    """Range les scénarios dans un dossier par matière. Renvoie ce qui a bougé."""
+    d = dossier(x_etudiant)
+    noms = [x["nom"] for x in liste_dossiers(d)]
+    bouges, sans_matiere = [], 0
+    for p in sorted((d / "scenarios").glob("*.json")):
+        s = lire(p)
+        if s.get("dossier") and not body.tous:
+            continue
+        m = matiere_de(s, noms)
+        if not m:
+            sans_matiere += 1
+        elif m != s.get("dossier", ""):
+            s["dossier"] = m
+            ecrire(p, s)
+            bouges.append({"titre": s["titre"], "dossier": m})
+            if m not in noms:
+                noms.append(m)
+    if bouges:
+        garder_dossiers(d, dossiers_vides(d) + [b["dossier"] for b in bouges])
+    return {"classes": bouges, "sans_matiere": sans_matiere}
+
+
+DOSSIER_AUTO = "__auto__"  # à l'import : ranger dans le dossier de la matière
+
+
 @app.post("/api/scenarios")
 async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cible: str = Form(""),
                             x_etudiant: Optional[str] = Header(None)):
@@ -673,7 +745,7 @@ async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cibl
     {"etape": "lecture", "fait": 1, "total": 3, "fichier": "…"}, puis {"etape": "analyse", "ia": "Gemini (Google)"},
     puis {"scenario": {…}} ou {"erreur": "…"}."""
     d = dossier(x_etudiant)
-    cible = nom_dossier(dossier_cible)
+    cible = DOSSIER_AUTO if dossier_cible == DOSSIER_AUTO else nom_dossier(dossier_cible)
     ia = None if DEMO else IA()  # erreur immédiate (400) s'il manque la clé ou les modèles
     contenus = [(f, await f.read()) for f in fichiers]
     ligne = lambda obj: json.dumps(obj, ensure_ascii=False) + "\n"  # noqa: E731
@@ -695,11 +767,12 @@ async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cibl
                 except Exception as e:  # noqa: BLE001
                     raise ia.erreur(e)
                 fourn = ia.f
+            ou = matiere_de(scn, [x["nom"] for x in liste_dossiers(d)]) if cible == DOSSIER_AUTO else cible
             scn.update({"id": uuid.uuid4().hex[:12], "cree_le": time.time(), "fichiers": [f.filename for f, _ in contenus],
-                        "cout_import_usd": usd, "fournisseur_import": fourn, "dossier": cible})
+                        "cout_import_usd": usd, "fournisseur_import": fourn, "dossier": ou})
             ecrire(d / "scenarios" / f"{scn['id']}.json", scn)
-            if cible:
-                garder_dossiers(d, dossiers_vides(d) + [cible])
+            if ou:
+                garder_dossiers(d, dossiers_vides(d) + [ou])
             yield ligne({"scenario": scn})
         except HTTPException as e:
             yield ligne({"erreur": e.detail})
@@ -1198,6 +1271,15 @@ def voir_seance(seance_id: str, x_etudiant: Optional[str] = Header(None)):
     return s
 
 
+@app.delete("/api/seances/{seance_id}")
+def supprimer_seance(seance_id: str, x_etudiant: Optional[str] = Header(None)):
+    """Retire une séance de l'historique (un essai raté, un test du micro…)."""
+    p = dossier(x_etudiant) / "seances" / f"{ident_ok(seance_id)}.json"
+    if p.exists():
+        p.unlink()
+    return {"ok": True}
+
+
 # ---- Carnet de révision --------------------------------------------------
 def seances_terminees(d: Path) -> list:
     out = [lire(p) for p in (d / "seances").glob("*.json")]
@@ -1210,6 +1292,7 @@ def carnet(x_etudiant: Optional[str] = Header(None)):
     seances = seances_terminees(d)
     scns = tous_scenarios(d)
     rangement = {s["id"]: s.get("dossier", "") for s in scns}
+    matieres = {s["id"]: matiere_de(s, []) for s in scns}
     toutes = [lire(p) for p in (d / "seances").glob("*.json")]
     synth = lire(d / "synthese.json") if (d / "synthese.json").exists() else None
     couts = ([c for s in toutes for c in s["couts"]]
@@ -1219,6 +1302,10 @@ def carnet(x_etudiant: Optional[str] = Header(None)):
         "seances": [{
             "id": s["id"], "titre": s["titre"], "date": s["debut"],
             "dossier": rangement.get(s["scenario_id"], ""), "hasard": s.get("hasard", False),
+            "scenario_id": s["scenario_id"], "scenario_existe": s["scenario_id"] in rangement,
+            "matiere": matieres.get(s["scenario_id"], ""), "en_direct": bool(s.get("live")),
+            "questions_oubliees": s["correction"].get("questions_oubliees", []),
+            "points_a_ameliorer": s["correction"].get("points_a_ameliorer", []),
             "duree_s": int((s["fin"] or s["debut"]) - s["debut"]),
             "note": s["correction"]["note"], "note_max": s["correction"]["note_max"],
             "diagnostic_correct": s["correction"]["diagnostic_correct"],

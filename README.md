@@ -1,119 +1,116 @@
-# Mes Patients ECOS
+# Mes Patients ECOS 💙
 
-Entraînement aux ECOS avec un patient joué par l'IA.
+Entraîne-toi aux ECOS avec un patient joué par une IA. 🩺
 
-Une IA joue le patient standardisé à partir du scénario que tu déposes (PDF, Word, photos ou texte). Tu l'interroges à voix haute. À la fin, l'IA corrige la séance selon la grille, et ton carnet de révision garde l'historique.
+Tu déposes la fiche d'une station (PDF, Word, photos ou texte). L'IA joue le patient, tu l'interroges à voix haute, puis elle corrige ta séance avec la grille. Ton carnet garde tes notes et te montre ce qu'il faut revoir.
 
-Tout tourne **sur ton PC**, dans ton navigateur. Tes scénarios, ton historique et ta clé restent dans le dossier de l'application.
+L'application est **gratuite** et tourne **sur ton ordinateur**, dans ton navigateur.
 
-## Télécharger
+## 🤗 Quatre petits mots avant de te lancer
 
-Rien d'autre à installer : Python est inclus.
+Rien de grave, juste de quoi partir du bon pied. 😉
+
+**🤖 Ton correcteur est une IA, pas un PU-PH.**
+Elle fait de son mieux, mais il lui arrive de se tromper, sur ta note comme sur la médecine. Prends sa correction comme l'avis d'un ami de promo très motivé : précieux pour repérer tes oublis, mais ce n'est pas lui qui te mettra ta note le jour J. 😄 En cas de doute, tes cours et tes enseignants gardent le dernier mot.
+
+**🔒 L'IA a une bonne mémoire… et des patrons curieux.**
+Tes fiches, tes questions et ta voix voyagent jusqu'à l'IA que tu as choisie (Google, OpenAI, Anthropic ou Mistral), et elles peuvent y rester, surtout avec les offres gratuites. Alors on garde les bons réflexes : pas de données de vrais patients, et rien de trop personnel. Le secret médical, ça commence dès maintenant. 😉
+
+**📚 Merci aux auteurs des stations.**
+Derrière chaque station et chaque annale, il y a des enseignants et des éditeurs. Un grand merci à eux ! 🙏 Dépose seulement des documents que tu as le droit d'utiliser, et garde-les pour toi. Là-dessus, c'est toi le ou la chef : l'application te fait confiance, et la responsabilité t'appartient. 🤝
+
+**🌍 La planète révise avec toi.**
+Chaque question consomme un peu d'énergie : on s'en sert pour réviser, pas pour jouer. 🌱
+
+Voilà, c'est tout. Bonnes révisions, et bon courage ! 💪
+
+## ⬇️ Télécharger
+
+Rien d'autre à installer.
 
 | Windows | Mac (puce Apple : M1, M2, M3…) | Mac Intel (avant 2021) |
 |---|---|---|
 | [**MesPatientsECOS-Windows.zip**](https://github.com/ClHoc/mes-patients-ecos/releases/latest/download/MesPatientsECOS-Windows.zip) | [**MesPatientsECOS-Mac.zip**](https://github.com/ClHoc/mes-patients-ecos/releases/latest/download/MesPatientsECOS-Mac.zip) | [**MesPatientsECOS-Mac-Intel.zip**](https://github.com/ClHoc/mes-patients-ecos/releases/latest/download/MesPatientsECOS-Mac-Intel.zip) |
 
-Sur Mac, pour savoir quelle version prendre : menu  > À propos de ce Mac, ligne « Puce » (Apple) ou « Processeur » (Intel).
+Sur Mac, pour savoir quelle version prendre : menu  > À propos de ce Mac, ligne « Puce » (Apple) ou « Processeur » (Intel). Si le lien « puce Apple » ne marche pas, prends la version Mac Intel : elle fonctionne aussi.
 
-L'application est gratuite. Il faut seulement une clé API d'une IA, payée à l'usage (voir plus bas).
-
-## Installation
+## 🚀 Installer
 
 **Windows**
-1. Fais un clic droit sur le zip téléchargé > **Extraire tout**. Range le dossier **Mes Patients ECOS** où tu veux, par exemple dans Documents.
-2. Ouvre ce dossier et double-clique sur **Mes Patients ECOS** (l'icône avec le logo).
-   Si Windows affiche « Windows a protégé votre ordinateur », clique sur **Informations complémentaires** puis **Exécuter quand même** (la première fois seulement).
-3. Un raccourci **Mes Patients ECOS** apparaît sur le Bureau : la fois suivante, lance l'application depuis ce raccourci.
-
-Une fenêtre noire s'ouvre, puis le navigateur. **Laisse la fenêtre noire ouverte** pendant que tu t'entraînes ; ferme-la, ou clique sur **Quitter** dans l'application, pour arrêter.
+1. Clic droit sur le zip > **Extraire tout**, puis range le dossier **Mes Patients ECOS** où tu veux.
+2. Double-clique sur **Mes Patients ECOS** (l'icône avec le logo). Si Windows affiche « Windows a protégé votre ordinateur », clique sur **Informations complémentaires** puis **Exécuter quand même**. C'est normal la première fois.
+3. Une fenêtre noire s'ouvre, puis ton navigateur. **Laisse la fenêtre noire ouverte** pendant que tu travailles. Un raccourci apparaît sur le Bureau pour les fois suivantes.
 
 **Mac**
-1. Double-clique sur le zip téléchargé, puis glisse **Mes Patients ECOS** dans le dossier **Applications**.
-2. Double-clique dessus. La première fois, macOS refuse de l'ouvrir car l'application n'est pas vérifiée par Apple : va dans **Réglages Système > Confidentialité et sécurité**, descends et clique sur **Ouvrir quand même**, puis confirme.
-3. Le navigateur s'ouvre. L'application n'a pas de fenêtre à elle : pour l'arrêter, clique sur **Quitter** dans l'application.
+1. Double-clique sur le zip, puis glisse **Mes Patients ECOS** dans **Applications**.
+2. Double-clique dessus. La première fois, macOS refuse : va dans **Réglages Système > Confidentialité et sécurité** et clique sur **Ouvrir quand même**.
+3. Ton navigateur s'ouvre.
 
-Ensuite, **choisis ton IA et ajoute ta clé API** dans l'onglet **Réglages** (voir plus bas).
+Pour arrêter l'application, clique sur **Quitter** en haut de la page.
 
-Utilise **Chrome ou Edge** : la reconnaissance vocale ne fonctionne pas dans Firefox ni Safari.
+Utilise **Chrome ou Edge**. Firefox et Safari ne gèrent pas bien le micro.
 
-## Choisir son IA et sa clé API
+## 🔑 Choisir ton IA
 
-Dans **Réglages**, choisis l'IA qui joue le patient et corrige tes séances :
+L'application a besoin d'une « clé API » : un code qui te donne accès à une IA. Tu la colles une fois dans l'onglet **Réglages**, et c'est tout.
 
-| IA | Où créer la clé | À savoir |
-|---|---|---|
-| **Claude** (Anthropic) | platform.claude.com → Billing (crédit) → API Keys | Réglage conseillé. Coût calculé par l'application. |
-| **ChatGPT** (OpenAI) | platform.openai.com → Billing → API keys | L'abonnement ChatGPT Plus ne suffit pas. |
-| **Gemini** (Google) | aistudio.google.com → Get API key | Offre gratuite limitée en général ; sur l'offre gratuite, Google peut utiliser les échanges. |
-| **Mistral** (France) | console.mistral.ai → API Keys | Offre d'essai possible ; mêmes réserves sur l'offre gratuite. |
+**Pour utiliser l'application gratuitement, choisis Google (Gemini).**
+1. Connecte-toi avec ton compte Google sur [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys).
+2. Crée une clé et copie-la.
+3. Dans l'application : **Réglages**, choisis **Gemini**, colle la clé, **Enregistrer**.
 
-Une clé API n'est **pas** un abonnement (claude.ai, ChatGPT Plus…) : c'est un compte séparé, payé à l'usage. Chaque site explique comment ajouter du crédit et fixer une limite de dépense.
+**Réglages conseillés en mode gratuit avec Google :** modèle du patient « gemini-3.8-flash », modèle de correction « gemini-4-hydrogen ».
 
-Colle la clé dans Réglages puis clique sur Enregistrer : l'application vérifie qu'elle fonctionne. Pour ChatGPT et Gemini, elle va ensuite chercher la liste à jour des modèles et en présélectionne deux ; choisis un modèle rapide et économique pour le patient (« mini », « small », « flash »…) et un plus solide pour la correction.
+L'offre gratuite de Google limite le nombre de questions par jour. Si un modèle est à court, l'application en essaie un autre toute seule.
 
-Les clés sont enregistrées en clair dans `data/reglages.json`, sur ton PC uniquement. Ne les partage pas et ne partage pas ce fichier. Les scénarios d'entraînement ne contiennent pas de données de vrais patients : garde-le ainsi, surtout avec une offre gratuite.
+**Les autres IA sont payantes**, quelques centimes par station :
 
-## Parler avec le patient
+| IA | Où créer la clé |
+|---|---|
+| Claude (Anthropic) | platform.claude.com |
+| ChatGPT (OpenAI) | platform.openai.com |
+| Mistral (France) | console.mistral.ai |
 
-Deux modes, à choisir dans **Réglages > Conversation avec le patient** :
+Un abonnement (ChatGPT Plus, claude.ai…) ne suffit pas : la clé API est un compte à part. Ta clé reste sur ton ordinateur. Ne la partage jamais. 🤫
 
-- **En direct** (avec une clé Gemini) : le micro reste ouvert et tu parles comme dans une vraie consultation. Le patient t'entend et commence à répondre environ une seconde après la fin de ta phrase, avec une voix féminine ou masculine selon le scénario. Ce qui se dit s'affiche au fur et à mesure et sert à la correction. Avec un casque, tu peux cocher l'option qui permet de lui couper la parole. Le coût de la séance n'est pas affiché dans ce mode. Si la connexion en direct échoue, la séance continue en mode classique.
-- **Classique** (toutes les IA) : tu cliques sur « Parler », tu poses ta question, le patient répond. La voix est celle de l'ordinateur ; dans Microsoft Edge, les voix « Natural » (Denise, Henri) sont les plus réalistes, et l'application choisit seule une voix de femme ou d'homme.
+## 🩺 S'entraîner
 
-Dans **Réglages > Micro et son**, tu choisis ton micro, tu le testes (une barre montre le niveau sonore, puis ta phrase s'affiche) et tu trouves les raccourcis vers les réglages son et les autorisations du micro de l'ordinateur. En mode classique, ta voix est mise par écrit soit par le navigateur (Chrome), soit par l'IA (automatique dans Edge, où la reconnaissance du navigateur marche mal).
+1. **Ajoute une station** dans l'onglet **Scénarios** : dépose la fiche, l'IA la lit et la prépare. Tu peux déposer plusieurs fiches d'un coup.
+2. **Lance la station** : lis la consigne, puis parle au patient comme le jour de l'examen. Le chrono tourne.
+3. **Termine** : l'IA te donne ta note item par item, tes oublis et les notions à réviser.
 
-**Offre gratuite de Gemini** : Google limite le nombre de requêtes par modèle (par exemple 20). Quand un modèle est à court, l'application passe seule à un autre, mais pour s'entraîner sans limite il faut activer la facturation sur aistudio.google.com ; une station coûte alors quelques centimes.
+**Parler avec le patient**
+- **En direct** (avec Gemini) : le micro reste ouvert et le patient te répond en une seconde, comme dans une vraie consultation.
+- **Classique** (toutes les IA) : tu cliques sur « Parler », tu poses ta question, le patient répond.
 
-## Dossiers et station au hasard
+Tu choisis le mode dans **Réglages**. Tu y trouves aussi le test du micro, s'il ne marche pas du premier coup.
 
-- **Dossiers** : dans **Scénarios**, clique sur **Nouveau dossier** (par exemple « Cardiologie » ou « DFASM 2 »). Choisis le dossier au moment d'importer une fiche, ou déplace un scénario avec le menu à côté de « Lancer ». Supprimer un dossier ne supprime pas ses scénarios : ils passent dans « Non classés ».
-- **Faites ou non** : chaque scénario indique « Jamais faite » ou « Faite 2 fois », avec la date de la dernière séance. Le menu en haut de « Mes scénarios » les classe : importés récemment, jamais faits d'abord, les plus faits d'abord, ou par ordre alphabétique. Une séance compte quand elle est terminée et corrigée.
-- **Station au hasard** : en haut de la page Scénarios, choisis **Tous les dossiers** ou un dossier précis, et si tu veux, les stations **jamais faites** ou faites **1, 2 ou 3 fois au plus**. Clique ensuite sur **Tirer une station**. Comme le jour de l'examen, tu découvres la station avec sa consigne ; son titre n'apparaît qu'à la correction. Le tirage évite aussi les stations que tu as faites le plus récemment.
+**Ranger et tirer au sort**
+- Range tes stations dans des **dossiers**, à la main ou avec **Classer par matière**.
+- **Station au hasard** : tu découvres la station avec sa consigne, comme à l'examen. Tu peux tirer parmi celles que tu n'as jamais faites.
 
-## Couleurs
+**Ton carnet**
+Toutes tes séances, avec des filtres (dossier, période, note, diagnostic), ta progression et les notions qui reviennent le plus. Un clic sur une séance rouvre sa correction.
 
-Dans **Réglages > Apparence**, choisis les couleurs : Blanc, Gris, Jaune, Menthe, Nuit ou Noir. Le choix est mémorisé dans le navigateur.
+## 💾 Bon à savoir
 
-## Coût
+- **Tes données** (stations, séances, clé) sont sur ton ordinateur. Le dossier est indiqué dans **Réglages > Mes données** : copie-le pour faire une sauvegarde.
+- **Mettre à jour** : télécharge la nouvelle version et remplace l'ancienne. Tes données ne bougent pas.
+- **Photos d'iPhone** : convertis les fichiers HEIC en JPG. Les vieux fichiers `.doc` sont à enregistrer en `.docx` ou en PDF.
+- **Couleurs** : six thèmes au choix dans **Réglages > Apparence**. 🎨
 
-Avec Claude en version économique (réglage par défaut) :
+## ✍️ Auteur
 
-| Étape | Modèle | Coût estimé |
-|---|---|---|
-| Patient pendant la séance | Haiku 5.5 | environ 1 à 2 centimes |
-| Correction | Sonnet 5.5 | environ 7 centimes |
-| Import d'un scénario (une fois) | Sonnet 5.5 | environ 5 centimes |
+Mes Patients ECOS est un projet de **Clément Hocquet**.
 
-Soit environ **10 centimes par séance**, affiché en temps réel dans l'application. Pour ChatGPT, Gemini et Mistral, les prix changent souvent : l'application ne calcule pas le coût, suis ta consommation sur le site du fournisseur.
+Une idée, un bug, un merci ? Écris-moi : [clement.hocquet.pro@gmail.com](mailto:clement.hocquet.pro@gmail.com) 📬
 
-## Fonctionnement
+Tes retours aident à améliorer l'application pour tout le monde. 🙌
 
-1. **Import** : l'IA lit la fiche et la range dans une fiche structurée (discours spontané, infos données seulement sur demande, examen clinique, diagnostic, grille). S'il n'y a pas de grille, elle en propose une et le signale.
-2. **Séance** : consigne, chrono, micro. Une pause de 2 secondes envoie la question. Le patient répond par écrit et à voix haute. Les résultats d'examen et les attitudes non verbales s'affichent entre [crochets] et ne sont pas lus.
-3. **Correction** : note item par item avec justification, diagnostic correct ou non, questions oubliées, communication, notions à réviser.
-4. **Carnet** : historique des notes, et une synthèse IA des erreurs récurrentes et des stations à refaire.
+## 🛠️ Pour les développeurs
 
-## Sauvegarder, transférer ou mettre à jour
+Sans le programme autonome : installer Python 3.10 ou plus récent, puis lancer `Mes Patients ECOS.bat` (Windows) ou `Mes Patients ECOS.command` (Mac). Les données sont alors dans `data/`.
 
-Tes scénarios, ton historique et tes clés sont dans un dossier de ton ordinateur, indiqué dans **Réglages > Mes données** (bouton **Ouvrir le dossier**). Copie ce dossier pour le sauvegarder ou le transférer sur un autre ordinateur.
-
-**Mettre à jour** : télécharge la nouvelle version et remplace l'ancienne. Tes données ne bougent pas.
-
-**Tu avais la version 1.0** (celle qui demandait d'installer Python) : tes données sont dans le dossier `data` de l'ancienne version. Copie son contenu dans le dossier indiqué par **Réglages > Mes données** de la nouvelle version, puis relance l'application.
-
-## Limites du prototype
-
-- **Ce n'est pas une correction officielle** : la correction par IA sert à l'entraînement.
-- **Formats** : les photos HEIC d'iPhone doivent être converties en JPG. Les anciens `.doc` ne sont pas pris en charge (enregistrer en `.docx` ou PDF).
-- **Modèles autres que Claude** : la qualité varie. Certains sortent du rôle ou révèlent trop vite le diagnostic ; teste avant de te fier à une correction.
-- **Voix** : c'est la synthèse vocale du système. On choisit la voix pendant la séance (Windows propose en général Hortense, Julie et Paul).
-
-## Pour les développeurs
-
-Sans le programme autonome : installer Python 3.10 ou plus récent, puis lancer `Mes Patients ECOS.bat` (Windows) ou `Mes Patients ECOS.command` (Mac) ; les données sont alors dans `data/`.
-
-Mode démo sans clé (réponses factices) : variable `ECOS_DEMO=1`. Port : `ECOS_PORT` (par défaut 8000). Dossier des données : `ECOS_DATA`.
-Lancement manuel : `python -m uvicorn app:app --port 8000`.
-
-Programmes autonomes : `pyinstaller --noconfirm paquets/mes_patients_ecos.spec`. Publier une version dans « Releases » lance leur fabrication sur GitHub (Windows, Mac puce Apple, Mac Intel) et les ajoute à la version (`.github/workflows/paquets.yml`).
+- Mode démo sans clé (réponses factices) : variable `ECOS_DEMO=1`. Port : `ECOS_PORT` (8000 par défaut). Dossier des données : `ECOS_DATA`.
+- Lancement manuel : `python -m uvicorn app:app --port 8000`.
+- Programmes autonomes : `pyinstaller --noconfirm paquets/mes_patients_ecos.spec`. Publier une version dans « Releases » lance leur fabrication sur GitHub (`.github/workflows/paquets.yml`).

@@ -57,9 +57,15 @@
     </div>
     <div class="carte">
       <h2>Ajouter un scénario</h2>
-      <p class="aide">Fiche du comédien, consigne, grille : PDF, Word (.docx), photos (JPG/PNG) ou texte. Tu peux déposer plusieurs fichiers d'un coup (par exemple une photo par page).</p>
+      <p class="aide">Fiche du comédien, consigne, grille : PDF, Word (.docx), photos (JPG/PNG) ou texte. Tu peux déposer plusieurs fichiers d'un coup : plusieurs fiches (une station par fichier) ou les photos des pages d'une même station.</p>
       <form id="form-import">
         <input type="file" id="fichiers" multiple accept=".pdf,.docx,.txt,.md,image/jpeg,image/png,image/webp" required>
+        <label class="ranger" hidden>Ces fichiers sont
+          <select id="import-mode">
+            <option value="chacun">une station par fichier</option>
+            <option value="une">les pages d'une seule station</option>
+          </select>
+        </label>
         <label class="ranger">Ranger dans <select id="import-dossier"></select></label>
         <button class="principal" id="btn-import">Importer</button>
       </form>
@@ -79,10 +85,12 @@
             <option value="plus">Les plus faits d'abord</option>
             <option value="titre">Ordre alphabétique</option>
           </select>
+          <button id="btn-classer" title="Range les stations non classées dans un dossier par matière">✨ Classer par matière</button>
           <button id="btn-nouveau-dossier">📁 Nouveau dossier</button>
         </div>
       </div>
-      <p class="aide">Range tes scénarios par matière, par année… Choisis le dossier d'un scénario avec le menu à côté de « Lancer ».</p>
+      <p class="aide">Range tes scénarios par matière, par année… Choisis le dossier d'un scénario avec le menu à côté de « Lancer ». « Classer par matière » range d'un coup les stations non classées (Cardiologie, Pédiatrie…).</p>
+      <p id="classer-etat" class="etat"></p>
       <div id="liste-scenarios"></div>
     </div>
   </section>
@@ -176,8 +184,42 @@
       <p id="synthese-etat" class="etat"></p>
     </div>
     <div class="carte">
-      <h3>Séances</h3>
-      <table id="carnet-table"><thead><tr><th>Date</th><th>Station</th><th>Note</th><th>Diagnostic</th><th>À réviser</th></tr></thead><tbody></tbody></table>
+      <div class="ligne-titre">
+        <h3>Historique des séances</h3>
+        <button type="button" id="filtres-effacer" class="lien" hidden>Effacer les filtres</button>
+      </div>
+      <div class="filtres">
+        <input type="search" id="f-texte" placeholder="Chercher une station ou une notion…" aria-label="Chercher">
+        <label>Dossier <select id="f-dossier"></select></label>
+        <label>Période
+          <select id="f-periode">
+            <option value="">Toutes</option><option value="7">7 derniers jours</option>
+            <option value="30">30 derniers jours</option><option value="90">3 derniers mois</option>
+          </select>
+        </label>
+        <label>Note
+          <select id="f-note">
+            <option value="">Toutes</option><option value="bas">Moins de 50 %</option>
+            <option value="moyen">De 50 à 75 %</option><option value="haut">Plus de 75 %</option>
+          </select>
+        </label>
+        <label>Diagnostic
+          <select id="f-diag"><option value="">Tous</option><option value="ok">Trouvé</option><option value="ko">Manqué</option></select>
+        </label>
+        <label>Trier par
+          <select id="f-tri">
+            <option value="recent">Les plus récentes</option><option value="ancien">Les plus anciennes</option>
+            <option value="mieux">Les meilleures notes</option><option value="moins">Les moins bonnes notes</option>
+          </select>
+        </label>
+      </div>
+      <div id="carnet-chiffres" class="chiffres"></div>
+      <figure id="carnet-evolution" class="evolution" hidden>
+        <figcaption>Note de chaque séance affichée, de la plus ancienne à la plus récente (en % du maximum)</figcaption>
+        <div class="trace"><svg viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Évolution des notes ; le détail est dans le tableau ci-dessous"></svg><div id="evolution-bulle" class="bulle-info" hidden></div></div>
+      </figure>
+      <div id="carnet-analyse" class="grille2"></div>
+      <table id="carnet-table"><thead><tr><th>Date</th><th>Station</th><th>Note</th><th>Diagnostic</th><th>À réviser</th><th></th></tr></thead><tbody></tbody></table>
     </div>
   </section>
 
@@ -201,6 +243,10 @@
       <h2>IA utilisée</h2>
       <p class="aide">Choisis l'IA qui jouera le patient et corrigera tes séances. Il faut une <strong>clé API</strong> de ce fournisseur :
         un abonnement (claude.ai, ChatGPT Plus…) ne suffit pas, l'API est un service à part, payé à l'usage.</p>
+      <p><strong>Pour utiliser l'application gratuitement, choisis Google (Gemini) : connecte-toi avec ton compte Google sur
+        <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">aistudio.google.com/api-keys</a>,
+        crée une clé et colle-la ci-dessous.</strong></p>
+      <p><strong>Réglages conseillés en mode gratuit avec Google : modèle du patient « gemini-3.8-flash », modèle de correction « gemini-4-hydrogen ».</strong></p>
       <div id="choix-fournisseurs" class="choix-f"></div>
     </div>
     <div class="carte">
