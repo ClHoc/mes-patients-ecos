@@ -1,0 +1,70 @@
+# Fabrique les programmes autonomes (Python inclus) et les ajoute à la version publiée.
+# Se lance tout seul quand une version est publiée dans « Releases », ou à la main (onglet Actions).
+name: Programmes Windows et Mac
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version à compléter (ex. v1.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  fabriquer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            zip: MesPatientsECOS-Windows.zip
+          - os: macos-latest      # Mac avec puce Apple (M1 et suivants)
+            zip: MesPatientsECOS-Mac.zip
+          - os: macos-15-intel    # anciens Mac Intel
+            zip: MesPatientsECOS-Mac-Intel.zip
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Fabriquer
+        env:
+          ECOS_VERSION: ${{ github.event.release.tag_name || inputs.tag }}
+        run: pyinstaller --noconfirm paquets/mes_patients_ecos.spec
+      - name: Vérifier que le programme démarre
+        shell: bash
+        env:
+          ECOS_SANS_NAVIGATEUR: "1"
+          ECOS_SANS_RACCOURCI: "1"
+          ECOS_PORT: "8765"
+          ECOS_DATA: ${{ runner.temp }}/donnees-test
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then P="dist/Mes Patients ECOS/Mes Patients ECOS.exe";
+          else P="dist/Mes Patients ECOS.app/Contents/MacOS/Mes Patients ECOS"; fi
+          "$P" &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8765/api/config; then echo; curl -sf -X POST http://127.0.0.1:8765/api/quitter; exit 0; fi
+            sleep 2
+          done
+          echo "Le programme n'a pas démarré"; exit 1
+      - name: Compresser (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path "dist/Mes Patients ECOS" -DestinationPath "${{ matrix.zip }}"
+      - name: Compresser (Mac)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --sequesterRsrc --keepParent "dist/Mes Patients ECOS.app" "${{ matrix.zip }}"
+      - name: Ajouter à la version
+        shell: bash
+        run: gh release upload "$TAG" "${{ matrix.zip }}" --clobber

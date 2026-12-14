@@ -14,6 +14,7 @@
     <button data-vue="accueil">Scénarios</button>
     <button data-vue="carnet">Mon carnet</button>
     <button data-vue="reglages">Réglages</button>
+    <button id="btn-quitter" title="Arrêter l'application">⏻ Quitter</button>
     <span id="qui"></span>
   </nav>
 </header>
@@ -36,18 +37,32 @@
 
   <!-- Accueil : scénarios -->
   <section id="vue-accueil" class="vue" hidden>
+    <div class="carte hasard">
+      <h2>Station au hasard</h2>
+      <p class="aide">Comme le jour de l'examen : tu découvres la station en même temps que la consigne. Le titre est révélé à la correction.</p>
+      <form id="form-hasard">
+        <select id="hasard-dossier" aria-label="Tirer parmi"></select>
+        <button class="principal">🎲 Tirer une station</button>
+      </form>
+      <p id="hasard-etat" class="etat"></p>
+    </div>
     <div class="carte">
       <h2>Ajouter un scénario</h2>
       <p class="aide">Fiche du comédien, consigne, grille : PDF, Word (.docx), photos (JPG/PNG) ou texte. Tu peux déposer plusieurs fichiers d'un coup (par exemple une photo par page).</p>
       <form id="form-import">
         <input type="file" id="fichiers" multiple accept=".pdf,.docx,.txt,.md,image/jpeg,image/png,image/webp" required>
+        <label class="ranger">Ranger dans <select id="import-dossier"></select></label>
         <button class="principal" id="btn-import">Importer</button>
       </form>
       <p id="import-etat" class="etat"></p>
     </div>
     <div class="carte">
-      <h2>Mes scénarios</h2>
-      <ul id="liste-scenarios" class="liste"></ul>
+      <div class="ligne-titre">
+        <h2>Mes scénarios</h2>
+        <button id="btn-nouveau-dossier">📁 Nouveau dossier</button>
+      </div>
+      <p class="aide">Range tes scénarios par matière, par année… Choisis le dossier d'un scénario avec le menu à côté de « Lancer ».</p>
+      <div id="liste-scenarios"></div>
     </div>
   </section>
 
@@ -134,6 +149,15 @@
     </div>
   </section>
 
+  <!-- Application arrêtée -->
+  <section id="vue-arret" class="vue" hidden>
+    <div class="carte etroite">
+      <div class="logo logo-accueil" data-logo></div>
+      <h2>À bientôt !</h2>
+      <p>Mes Patients ECOS est arrêté. Tu peux fermer cet onglet.</p>
+    </div>
+  </section>
+
   <!-- Réglages -->
   <section id="vue-reglages" class="vue" hidden>
     <div class="carte">
@@ -177,6 +201,13 @@
       </form>
       <p id="modeles-aide" class="aide"></p>
       <p id="modeles-etat" class="etat"></p>
+    </div>
+    <div class="carte">
+      <h2>Mes données</h2>
+      <p class="aide">Tes scénarios, ton historique et tes clés sont enregistrés sur cet ordinateur, dans ce dossier. Copie-le pour les sauvegarder ou les transférer.</p>
+      <p><code id="chemin-donnees"></code></p>
+      <button type="button" id="btn-ouvrir-donnees">Ouvrir le dossier</button>
+      <p class="aide" id="version-appli"></p>
     </div>
   </section>
 </main>

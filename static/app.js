@@ -1,6 +1,7 @@
 // Mes Patients ECOS : interface (voix du navigateur + appels au serveur)
 const $ = (s) => document.querySelector(s);
 const SEP = "\u001e";
+const JSONH = { "Content-Type": "application/json" };
 let etudiant = localStorage.getItem("ecos_etudiant") || "";
 let seance = null;          // séance en cours
 let seanceFinie = false;
@@ -31,10 +32,10 @@ function montrer(vue) {
   document.querySelector("nav").style.visibility = vue === "login" ? "hidden" : "visible";
   if (vue === "accueil") chargerScenarios();
   if (vue === "carnet") chargerCarnet();
-  if (vue === "reglages") chargerReglages();
+  if (vue === "reglages") { chargerReglages(); chargerInfosAppli(); }
 }
 
-document.querySelectorAll("nav button").forEach((b) =>
+document.querySelectorAll("nav button[data-vue]").forEach((b) =>
   b.addEventListener("click", () => {
     if (seance && !seanceFinie && !confirm("Quitter la séance en cours ?")) return;
     quitterSeance();
@@ -56,22 +57,94 @@ $("#form-login").addEventListener("submit", (e) => {
 });
 
 // ---------------------------------------------------------------- scénarios
+const NON_CLASSES = "Non classés";
+let hasardChoix = "*";  // « Tirer parmi » : "*" = tous les dossiers
+$("#hasard-dossier").addEventListener("change", (e) => (hasardChoix = e.target.value));
+let dossiersOuverts = JSON.parse(localStorage.getItem("ecos_dossiers_fermes") || "[]");  // noms des dossiers repliés
+const optionsDossiers = (dossiers, choisi, extra = "") => extra +
+  `<option value=""${choisi === "" ? " selected" : ""}>${NON_CLASSES}</option>` +
+  dossiers.map((d) => `<option value="${echap(d.nom)}"${choisi === d.nom ? " selected" : ""}>${echap(d.nom)}</option>`).join("");
+
 async function chargerScenarios() {
-  const ul = $("#liste-scenarios");
+  const zone = $("#liste-scenarios");
   try {
-    const scns = await api("/api/scenarios");
-    ul.innerHTML = scns.length ? "" : '<li class="aide">Aucun scénario pour l\'instant : importe ta première fiche.</li>';
-    for (const s of scns) {
-      const li = document.createElement("li");
-      li.innerHTML = `<div><strong>${echap(s.titre)}</strong><div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}</div></div>
-        <div class="actions"><button class="principal">Lancer</button><button title="Supprimer">🗑</button></div>`;
-      const [lancer, suppr] = li.querySelectorAll("button");
-      lancer.onclick = () => lancerSeance(s.id);
-      suppr.onclick = async () => { if (confirm(`Supprimer « ${s.titre} » ?`)) { await api(`/api/scenarios/${s.id}`, { method: "DELETE" }); chargerScenarios(); } };
-      ul.appendChild(li);
+    const [scns, dossiers] = await Promise.all([api("/api/scenarios"), api("/api/dossiers")]);
+    // Menus « Ranger dans » et « Tirer parmi » (on garde le choix en cours)
+    const imp = $("#import-dossier").value;
+    $("#import-dossier").innerHTML = optionsDossiers(dossiers, dossiers.some((d) => d.nom === imp) ? imp : "");
+    const nbNC = scns.filter((s) => !s.dossier).length;
+    $("#hasard-dossier").innerHTML = `<option value="*">Tous les dossiers (${scns.length})</option>` +
+      dossiers.map((d) => `<option value="${echap(d.nom)}">${echap(d.nom)} (${d.nb})</option>`).join("") +
+      (nbNC && dossiers.length ? `<option value="">${NON_CLASSES} (${nbNC})</option>` : "");
+    if (![...$("#hasard-dossier").options].some((o) => o.value === hasardChoix)) hasardChoix = "*";
+    $("#hasard-dossier").value = hasardChoix;
+
+    if (!scns.length && !dossiers.length) {
+      zone.innerHTML = '<p class="aide">Aucun scénario pour l\'instant : importe ta première fiche.</p>';
+      return;
     }
-  } catch (err) { ul.innerHTML = `<li class="etat erreur">${echap(err.message)}</li>`; }
+    const groupes = dossiers.map((d) => d.nom);
+    if (nbNC) groupes.push("");
+    zone.innerHTML = "";
+    for (const g of groupes) {
+      const contenu = scns.filter((s) => (s.dossier || "") === g);
+      const det = document.createElement("details");
+      det.className = "dossier";
+      det.open = !dossiersOuverts.includes(g);
+      det.innerHTML = `<summary><span class="dossier-nom">📁 ${echap(g || NON_CLASSES)}</span> <span class="meta">${contenu.length}</span>
+        ${g ? '<span class="dossier-actions"><button type="button" data-a="renommer">Renommer</button><button type="button" data-a="supprimer" title="Supprimer le dossier">🗑</button></span>' : ""}</summary>
+        <ul class="liste">${contenu.length ? "" : '<li class="aide">Dossier vide : importe un scénario dedans ou déplaces-en un ici.</li>'}</ul>`;
+      det.addEventListener("toggle", () => {
+        dossiersOuverts = det.open ? dossiersOuverts.filter((n) => n !== g) : [...new Set([...dossiersOuverts, g])];
+        localStorage.setItem("ecos_dossiers_fermes", JSON.stringify(dossiersOuverts));
+      });
+      if (g) {
+        det.querySelector('[data-a="renommer"]').onclick = async (e) => {
+          e.preventDefault();
+          const nouveau = prompt("Nouveau nom du dossier :", g);
+          if (!nouveau || nouveau.trim() === g) return;
+          try { await api("/api/dossiers/renommer", { method: "POST", headers: JSONH, body: JSON.stringify({ ancien: g, nouveau }) }); } catch (err) { alert(err.message); }
+          chargerScenarios();
+        };
+        det.querySelector('[data-a="supprimer"]').onclick = async (e) => {
+          e.preventDefault();
+          if (!confirm(`Supprimer le dossier « ${g} » ?` + (contenu.length ? `\nSes ${contenu.length} scénario(s) ne sont pas supprimés : ils passent dans « ${NON_CLASSES} ».` : ""))) return;
+          await api("/api/dossiers?nom=" + encodeURIComponent(g), { method: "DELETE" });
+          chargerScenarios();
+        };
+      }
+      const ul = det.querySelector("ul");
+      for (const s of contenu) {
+        const li = document.createElement("li");
+        li.innerHTML = `<div><strong>${echap(s.titre)}</strong><div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}</div></div>
+          <div class="actions"><button class="principal">Lancer</button><select title="Ranger dans un dossier" aria-label="Dossier">${optionsDossiers(dossiers, s.dossier || "")}</select><button title="Supprimer">🗑</button></div>`;
+        const [lancer, suppr] = li.querySelectorAll("button");
+        lancer.onclick = () => lancerSeance(s.id);
+        li.querySelector("select").onchange = async (e) => {
+          await api(`/api/scenarios/${s.id}/dossier`, { method: "POST", headers: JSONH, body: JSON.stringify({ dossier: e.target.value }) });
+          chargerScenarios();
+        };
+        suppr.onclick = async () => { if (confirm(`Supprimer « ${s.titre} » ?`)) { await api(`/api/scenarios/${s.id}`, { method: "DELETE" }); chargerScenarios(); } };
+        ul.appendChild(li);
+      }
+      zone.appendChild(det);
+    }
+  } catch (err) { zone.innerHTML = `<p class="etat erreur">${echap(err.message)}</p>`; }
 }
+
+$("#btn-nouveau-dossier").onclick = async () => {
+  const nom = prompt("Nom du dossier (par exemple « Cardiologie » ou « DFASM 2 ») :");
+  if (!nom || !nom.trim()) return;
+  try { await api("/api/dossiers", { method: "POST", headers: JSONH, body: JSON.stringify({ nom }) }); } catch (err) { return alert(err.message); }
+  $("#import-dossier").value = nom.trim();
+  chargerScenarios();
+};
+
+$("#form-hasard").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = $("#hasard-dossier").value;
+  lancerSeance(null, v === "*" ? null : v);
+});
 
 $("#form-import").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -79,6 +152,7 @@ $("#form-import").addEventListener("submit", async (e) => {
   if (!fichiers.length) return;
   const fd = new FormData();
   for (const f of fichiers) fd.append("fichiers", f);
+  fd.append("dossier_cible", $("#import-dossier").value);
   $("#btn-import").disabled = true;
   etat("#import-etat", "Lecture du scénario par Claude… (10 à 60 secondes)");
   try {
@@ -200,12 +274,14 @@ function bulle(role, texte) {
   return d;
 }
 
-async function lancerSeance(scenarioId) {
+// scenarioId null = tirage au sort, dans le dossier donné (undefined/null = tous, "" = non classés)
+async function lancerSeance(scenarioId, dossierHasard) {
+  const corps = scenarioId ? { scenario_id: scenarioId } : { hasard: true, dossier: dossierHasard ?? null };
   try {
-    seance = await api("/api/seances", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scenario_id: scenarioId }) });
+    seance = await api("/api/seances", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
   } catch (err) { alert(err.message); return majBandeauCle(); }
   seanceFinie = false;
-  $("#seance-titre").textContent = seance.titre;
+  $("#seance-titre").textContent = seance.hasard ? "🎲 Station tirée au sort" : seance.titre;
   $("#seance-consigne").textContent = seance.consigne;
   $("#seance-ia").textContent = "Patient joué par " + seance.ia;
   $("#fil").innerHTML = "";
@@ -323,7 +399,7 @@ async function chargerCarnet() {
     $("#carnet-cout").textContent = "Coût IA cumulé : " + coutTxt(c.cout);
     $("#carnet-synthese").textContent = c.synthese ? c.synthese.texte : "Pas encore de synthèse. Fais quelques séances puis clique sur le bouton.";
     $("#carnet-table tbody").innerHTML = c.seances.map((s) =>
-      `<tr data-id="${s.id}" style="cursor:pointer"><td>${dateFr(s.date)}</td><td>${echap(s.titre)}</td><td>${s.note}/${s.note_max}</td>
+      `<tr data-id="${s.id}" style="cursor:pointer"><td>${dateFr(s.date)}</td><td>${echap(s.titre)}${s.dossier || s.hasard ? `<div class="meta">${[s.dossier && "📁 " + echap(s.dossier), s.hasard && "🎲 au hasard"].filter(Boolean).join(" · ")}</div>` : ""}</td><td>${s.note}/${s.note_max}</td>
        <td class="${s.diagnostic_correct ? "ok" : "ko"}">${s.diagnostic_correct ? "✔" : "✘"}</td><td>${echap(s.notions_a_reviser.slice(0, 2).join(" ; "))}</td></tr>`).join("")
       || "<tr><td colspan='5' class='aide'>Aucune séance terminée.</td></tr>";
     document.querySelectorAll("#carnet-table tbody tr[data-id]").forEach((tr) =>
@@ -338,8 +414,24 @@ $("#btn-synthese").onclick = async () => {
   $("#btn-synthese").disabled = false;
 };
 
+// ---------------------------------------------------------------- application
+$("#btn-quitter").onclick = async () => {
+  if (!confirm("Arrêter Mes Patients ECOS ?" + (seance && !seanceFinie ? "\nLa séance en cours sera perdue." : ""))) return;
+  quitterSeance();
+  try { await api("/api/quitter", { method: "POST" }); } catch (_) {}
+  document.querySelector("nav").style.visibility = "hidden";
+  document.querySelectorAll(".vue").forEach((v) => (v.hidden = v.id !== "vue-arret"));
+};
+$("#btn-ouvrir-donnees").onclick = () => api("/api/ouvrir-donnees", { method: "POST" }).catch((err) => alert(err.message));
+async function chargerInfosAppli() {
+  try {
+    const c = await api("/api/config");
+    $("#chemin-donnees").textContent = c.donnees;
+    $("#version-appli").textContent = "Version " + c.version;
+  } catch (_) {}
+}
+
 // ---------------------------------------------------------------- réglages
-const JSONH = { "Content-Type": "application/json" };
 let regl = null;   // réglages renvoyés par le serveur
 const fActif = () => regl.fournisseurs.find((f) => f.id === regl.fournisseur);
 

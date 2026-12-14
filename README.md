@@ -8,23 +8,32 @@ Tout tourne **sur ton PC**, dans ton navigateur. Tes scénarios, ton historique 
 
 ## Télécharger
 
-| Windows | Mac |
-|---|---|
-| [**MesPatientsECOS-Windows.zip**](https://github.com/ClHoc/mes-patients-ecos/releases/latest/download/MesPatientsECOS-Windows.zip) | [**MesPatientsECOS-Mac.zip**](https://github.com/ClHoc/mes-patients-ecos/releases/latest/download/MesPatientsECOS-Mac.zip) |
+Rien d'autre à installer : Python est inclus.
 
-C'est gratuit. Il faut seulement une clé API d'une IA, payée à l'usage (voir plus bas).
+| Windows | Mac (puce Apple : M1, M2, M3…) | Mac Intel (avant 2021) |
+|---|---|---|
+| [**MesPatientsECOS-Windows.zip**](https://github.com/ClHoc/mes-patients-ecos/releases/latest/download/MesPatientsECOS-Windows.zip) | [**MesPatientsECOS-Mac.zip**](https://github.com/ClHoc/mes-patients-ecos/releases/latest/download/MesPatientsECOS-Mac.zip) | [**MesPatientsECOS-Mac-Intel.zip**](https://github.com/ClHoc/mes-patients-ecos/releases/latest/download/MesPatientsECOS-Mac-Intel.zip) |
 
-## Installation (une seule fois)
+Sur Mac, pour savoir quelle version prendre : menu  > À propos de ce Mac, ligne « Puce » (Apple) ou « Processeur » (Intel).
 
-1. **Installer Python** depuis https://www.python.org/downloads/ (bouton « Download Python »).
-   Sous Windows, coche **« Add python.exe to PATH »** au début de l'installation.
-2. **Décompresser le zip** : clic droit > Extraire tout (Windows) ou double-clic (Mac). Range le dossier **Mes Patients ECOS** où tu veux, par exemple dans Documents.
-3. **Lancer l'application** :
-   - Windows : double-clic sur **`Mes Patients ECOS.bat`**. Si Windows affiche « Windows a protégé votre ordinateur », clique sur **Informations complémentaires** puis **Exécuter quand même**. Au premier lancement, un raccourci **Mes Patients ECOS** avec le logo apparaît sur le Bureau : la fois suivante, lance l'application depuis ce raccourci.
-   - Mac : double-clic sur **`Mes Patients ECOS.command`**. Si macOS refuse de l'ouvrir, va dans **Réglages Système > Confidentialité et sécurité**, puis clique sur **Ouvrir quand même** (la première fois seulement).
+L'application est gratuite. Il faut seulement une clé API d'une IA, payée à l'usage (voir plus bas).
 
-   Au premier lancement, l'installation des composants prend une à deux minutes. Ensuite, le navigateur s'ouvre tout seul sur http://localhost:8000. **Laisse la fenêtre noire ouverte** pendant que tu t'entraînes ; ferme-la pour arrêter.
-4. **Choisir ton IA et ajouter ta clé API** dans l'onglet **Réglages** (voir plus bas).
+## Installation
+
+**Windows**
+1. Fais un clic droit sur le zip téléchargé > **Extraire tout**. Range le dossier **Mes Patients ECOS** où tu veux, par exemple dans Documents.
+2. Ouvre ce dossier et double-clique sur **Mes Patients ECOS** (l'icône avec le logo).
+   Si Windows affiche « Windows a protégé votre ordinateur », clique sur **Informations complémentaires** puis **Exécuter quand même** (la première fois seulement).
+3. Un raccourci **Mes Patients ECOS** apparaît sur le Bureau : la fois suivante, lance l'application depuis ce raccourci.
+
+Une fenêtre noire s'ouvre, puis le navigateur. **Laisse la fenêtre noire ouverte** pendant que tu t'entraînes ; ferme-la, ou clique sur **Quitter** dans l'application, pour arrêter.
+
+**Mac**
+1. Double-clique sur le zip téléchargé, puis glisse **Mes Patients ECOS** dans le dossier **Applications**.
+2. Double-clique dessus. La première fois, macOS refuse de l'ouvrir car l'application n'est pas vérifiée par Apple : va dans **Réglages Système > Confidentialité et sécurité**, descends et clique sur **Ouvrir quand même**, puis confirme.
+3. Le navigateur s'ouvre. L'application n'a pas de fenêtre à elle : pour l'arrêter, clique sur **Quitter** dans l'application.
+
+Ensuite, **choisis ton IA et ajoute ta clé API** dans l'onglet **Réglages** (voir plus bas).
 
 Utilise **Chrome ou Edge** : la reconnaissance vocale ne fonctionne pas dans Firefox ni Safari.
 
@@ -44,6 +53,11 @@ Une clé API n'est **pas** un abonnement (claude.ai, ChatGPT Plus…) : c'est un
 Colle la clé dans Réglages puis clique sur Enregistrer : l'application vérifie qu'elle fonctionne. Pour ChatGPT et Gemini, elle va ensuite chercher la liste à jour des modèles et en présélectionne deux ; choisis un modèle rapide et économique pour le patient (« mini », « small », « flash »…) et un plus solide pour la correction.
 
 Les clés sont enregistrées en clair dans `data/reglages.json`, sur ton PC uniquement. Ne les partage pas et ne partage pas ce fichier. Les scénarios d'entraînement ne contiennent pas de données de vrais patients : garde-le ainsi, surtout avec une offre gratuite.
+
+## Dossiers et station au hasard
+
+- **Dossiers** : dans **Scénarios**, clique sur **Nouveau dossier** (par exemple « Cardiologie » ou « DFASM 2 »). Choisis le dossier au moment d'importer une fiche, ou déplace un scénario avec le menu à côté de « Lancer ». Supprimer un dossier ne supprime pas ses scénarios : ils passent dans « Non classés ».
+- **Station au hasard** : en haut de la page Scénarios, choisis **Tous les dossiers** ou un dossier précis, puis **Tirer une station**. Comme le jour de l'examen, tu découvres la station avec sa consigne ; son titre n'apparaît qu'à la correction. Le tirage évite les stations que tu as faites le plus récemment.
 
 ## Couleurs
 
@@ -70,9 +84,11 @@ Soit environ **10 centimes par séance**, affiché en temps réel dans l'applica
 
 ## Sauvegarder, transférer ou mettre à jour
 
-Tout est dans le dossier `data/`. Copie-le pour le sauvegarder, ou pour le transférer sur un autre ordinateur (place-le dans le dossier de l'application).
+Tes scénarios, ton historique et tes clés sont dans un dossier de ton ordinateur, indiqué dans **Réglages > Mes données** (bouton **Ouvrir le dossier**). Copie ce dossier pour le sauvegarder ou le transférer sur un autre ordinateur.
 
-Pour installer une nouvelle version : télécharge le nouveau zip, décompresse-le, puis copie ton ancien dossier `data/` dedans.
+**Mettre à jour** : télécharge la nouvelle version et remplace l'ancienne. Tes données ne bougent pas.
+
+**Tu avais la version 1.0** (celle qui demandait d'installer Python) : tes données sont dans le dossier `data` de l'ancienne version. Copie son contenu dans le dossier indiqué par **Réglages > Mes données** de la nouvelle version, puis relance l'application.
 
 ## Limites du prototype
 
@@ -83,6 +99,9 @@ Pour installer une nouvelle version : télécharge le nouveau zip, décompresse-
 
 ## Pour les développeurs
 
-Mode démo sans clé (réponses factices) : variable `ECOS_DEMO=1`. Port : `ECOS_PORT` (par défaut 8000).
+Sans le programme autonome : installer Python 3.10 ou plus récent, puis lancer `Mes Patients ECOS.bat` (Windows) ou `Mes Patients ECOS.command` (Mac) ; les données sont alors dans `data/`.
+
+Mode démo sans clé (réponses factices) : variable `ECOS_DEMO=1`. Port : `ECOS_PORT` (par défaut 8000). Dossier des données : `ECOS_DATA`.
 Lancement manuel : `python -m uvicorn app:app --port 8000`.
-Fabriquer les zips Windows et Mac : `python outils/faire_paquets.py` (dans `dist/`).
+
+Programmes autonomes : `pyinstaller --noconfirm paquets/mes_patients_ecos.spec`. Publier une version dans « Releases » lance leur fabrication sur GitHub (Windows, Mac puce Apple, Mac Intel) et les ajoute à la version (`.github/workflows/paquets.yml`).

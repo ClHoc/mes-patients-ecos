@@ -9,7 +9,11 @@ Mode démo (sans clé API, réponses factices) :  $env:ECOS_DEMO="1"
 import io
 import json
 import os
+import random
 import re
+import subprocess
+import sys
+import threading
 import time
 import unicodedata
 import uuid
@@ -17,7 +21,7 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import unquote
 
-from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -32,9 +36,23 @@ PATIENT_EFFORT = os.environ.get("ECOS_PATIENT_EFFORT", "low")
 CORRECTION_EFFORT = os.environ.get("ECOS_CORRECTION_EFFORT", "high")
 DEMO = os.environ.get("ECOS_DEMO") == "1"
 
-ROOT = Path(__file__).parent
-DATA = ROOT / "data"
-DATA.mkdir(exist_ok=True)
+VERSION = "1.1"
+NOM_APPLI = "Mes Patients ECOS"
+
+
+def dossier_donnees_par_defaut() -> Path:
+    """Version téléchargée (programme autonome) : données dans le dossier de l'utilisateur, pour
+    qu'elles survivent aux mises à jour. Version avec Python : dossier data/ à côté du code."""
+    if not getattr(sys, "frozen", False):
+        return Path(__file__).parent / "data"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / NOM_APPLI
+    return Path(os.environ.get("APPDATA") or Path.home()) / NOM_APPLI
+
+
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))  # code et pages (static/)
+DATA = Path(os.environ.get("ECOS_DATA") or dossier_donnees_par_defaut())
+DATA.mkdir(parents=True, exist_ok=True)
 FICHIER_REGLAGES = DATA / "reglages.json"
 
 
@@ -316,11 +334,33 @@ def accueil():
     return FileResponse(ROOT / "static" / "index.html")
 
 
+@app.post("/api/quitter")
+def quitter():
+    """Arrête l'application (utile sur Mac, où elle tourne sans fenêtre)."""
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return {"ok": True}
+
+
+@app.post("/api/ouvrir-donnees")
+def ouvrir_donnees():
+    """Ouvre le dossier des données (scénarios, historique, réglages) dans l'explorateur."""
+    try:
+        if sys.platform == "win32":
+            os.startfile(DATA)  # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(DATA)])
+        else:
+            subprocess.Popen(["xdg-open", str(DATA)])
+    except OSError as e:
+        raise HTTPException(500, f"Impossible d'ouvrir le dossier : {e}")
+    return {"dossier": str(DATA)}
+
+
 @app.get("/api/config")
 def config():
     r = reglages()
     f = r["fournisseur"]
-    return {"demo": DEMO, "fournisseur": f, "nom_fournisseur": nom_f(f),
+    return {"demo": DEMO, "fournisseur": f, "nom_fournisseur": nom_f(f), "version": VERSION, "donnees": str(DATA),
             "cle_configuree": bool(r["cles"].get(f)),
             "modeles_configures": all(r["modeles"][f].get(k) for k in ("patient", "correction"))}
 
@@ -448,10 +488,107 @@ def piece_depuis_fichier(f: UploadFile, data: bytes) -> F.Piece:
     raise HTTPException(400, f"Format non pris en charge : {f.filename}. Utilise PDF, Word (.docx), photo (JPG/PNG) ou texte.")
 
 
+# ---- Dossiers de scénarios (matière, année…) ------------------------------
+# Chaque scénario porte le nom de son dossier ("" = non classé). Les dossiers vides sont
+# gardés dans data/<étudiant>/dossiers.json.
+def nom_dossier(nom: Optional[str]) -> str:
+    nom = re.sub(r"\s+", " ", (nom or "").strip())
+    if len(nom) > 60:
+        raise HTTPException(400, "Nom de dossier trop long (60 caractères au plus).")
+    return nom
+
+
+def tous_scenarios(d: Path) -> list:
+    return [lire(p) for p in (d / "scenarios").glob("*.json")]
+
+
+def dossiers_vides(d: Path) -> list:
+    p = d / "dossiers.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+
+
+def liste_dossiers(d: Path) -> list:
+    scns = tous_scenarios(d)
+    noms = set(dossiers_vides(d)) | {s.get("dossier", "") for s in scns if s.get("dossier")}
+    return [{"nom": n, "nb": sum(1 for s in scns if s.get("dossier", "") == n)}
+            for n in sorted(noms, key=lambda n: unicodedata.normalize("NFKD", n).lower())]
+
+
+def garder_dossiers(d: Path, noms: list) -> None:
+    ecrire(d / "dossiers.json", sorted(set(n for n in noms if n)))
+
+
+class Dossier(BaseModel):
+    nom: str
+
+
+class Renommage(BaseModel):
+    ancien: str
+    nouveau: str
+
+
+class Deplacement(BaseModel):
+    dossier: str = ""
+
+
+@app.get("/api/dossiers")
+def lister_dossiers(x_etudiant: Optional[str] = Header(None)):
+    return liste_dossiers(dossier(x_etudiant))
+
+
+@app.post("/api/dossiers")
+def creer_dossier(body: Dossier, x_etudiant: Optional[str] = Header(None)):
+    d, nom = dossier(x_etudiant), nom_dossier(body.nom)
+    if not nom:
+        raise HTTPException(400, "Donne un nom au dossier.")
+    garder_dossiers(d, dossiers_vides(d) + [nom])
+    return liste_dossiers(d)
+
+
+@app.post("/api/dossiers/renommer")
+def renommer_dossier(body: Renommage, x_etudiant: Optional[str] = Header(None)):
+    d, ancien, nouveau = dossier(x_etudiant), nom_dossier(body.ancien), nom_dossier(body.nouveau)
+    if not nouveau:
+        raise HTTPException(400, "Donne un nom au dossier.")
+    for p in (d / "scenarios").glob("*.json"):
+        s = lire(p)
+        if s.get("dossier", "") == ancien:
+            s["dossier"] = nouveau
+            ecrire(p, s)
+    garder_dossiers(d, [nouveau if n == ancien else n for n in dossiers_vides(d)] + [nouveau])
+    return liste_dossiers(d)
+
+
+@app.delete("/api/dossiers")
+def supprimer_dossier(nom: str, x_etudiant: Optional[str] = Header(None)):
+    """Supprime le dossier ; ses scénarios ne sont pas supprimés, ils passent dans « Non classés »."""
+    d, nom = dossier(x_etudiant), nom_dossier(nom)
+    for p in (d / "scenarios").glob("*.json"):
+        s = lire(p)
+        if s.get("dossier", "") == nom:
+            s["dossier"] = ""
+            ecrire(p, s)
+    garder_dossiers(d, [n for n in dossiers_vides(d) if n != nom])
+    return liste_dossiers(d)
+
+
+@app.post("/api/scenarios/{sid}/dossier")
+def deplacer_scenario(sid: str, body: Deplacement, x_etudiant: Optional[str] = Header(None)):
+    d = dossier(x_etudiant)
+    p = d / "scenarios" / f"{ident_ok(sid)}.json"
+    s = lire(p)
+    s["dossier"] = nom_dossier(body.dossier)
+    ecrire(p, s)
+    if s["dossier"]:
+        garder_dossiers(d, dossiers_vides(d) + [s["dossier"]])
+    return s
+
+
 @app.post("/api/scenarios")
-async def importer_scenario(fichiers: List[UploadFile] = File(...),
+async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cible: str = Form(""),
                             x_etudiant: Optional[str] = Header(None)):
     d = dossier(x_etudiant)
+    cible = nom_dossier(dossier_cible)
     pieces = [piece_depuis_fichier(f, await f.read()) for f in fichiers]
 
     sid = uuid.uuid4().hex[:12]
@@ -466,16 +603,17 @@ async def importer_scenario(fichiers: List[UploadFile] = File(...),
         f = ia.f
 
     scn.update({"id": sid, "cree_le": time.time(), "fichiers": [x.filename for x in fichiers],
-                "cout_import_usd": usd, "fournisseur_import": f})
+                "cout_import_usd": usd, "fournisseur_import": f, "dossier": cible})
     ecrire(d / "scenarios" / f"{sid}.json", scn)
+    if cible:
+        garder_dossiers(d, dossiers_vides(d) + [cible])
     return scn
 
 
 @app.get("/api/scenarios")
 def lister_scenarios(x_etudiant: Optional[str] = Header(None)):
     d = dossier(x_etudiant)
-    scns = [lire(p) for p in (d / "scenarios").glob("*.json")]
-    return sorted(scns, key=lambda s: s["cree_le"], reverse=True)
+    return sorted(tous_scenarios(d), key=lambda s: s["cree_le"], reverse=True)
 
 
 @app.delete("/api/scenarios/{sid}")
@@ -488,7 +626,26 @@ def supprimer_scenario(sid: str, x_etudiant: Optional[str] = Header(None)):
 
 # ---- Séances -------------------------------------------------------------
 class NouvelleSeance(BaseModel):
-    scenario_id: str
+    scenario_id: str = ""
+    hasard: bool = False          # tirer un scénario au sort…
+    dossier: Optional[str] = None  # …dans ce dossier ("" = non classés), ou dans tous si None
+
+
+def tirer_au_sort(d: Path, dossier_choisi: Optional[str]) -> dict:
+    """Tire un scénario au hasard, en privilégiant ceux pratiqués le moins récemment."""
+    scns = tous_scenarios(d)
+    if dossier_choisi is not None:
+        scns = [s for s in scns if s.get("dossier", "") == nom_dossier(dossier_choisi)]
+    if not scns:
+        raise HTTPException(400, "Aucun scénario dans ce dossier." if dossier_choisi is not None
+                            else "Aucun scénario : importe d'abord une fiche.")
+    derniere = {}
+    for p in (d / "seances").glob("*.json"):
+        se = lire(p)
+        derniere[se["scenario_id"]] = max(derniere.get(se["scenario_id"], 0), se["debut"])
+    # On écarte la moitié la plus récemment pratiquée (jamais le scénario tout juste fait, s'il y a le choix).
+    scns.sort(key=lambda s: derniere.get(s["id"], 0))
+    return random.choice(scns[:max(1, (len(scns) + 1) // 2)])
 
 
 class Tour(BaseModel):
@@ -502,20 +659,23 @@ class Fin(BaseModel):
 @app.post("/api/seances")
 def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
     d = dossier(x_etudiant)
-    scn = lire(d / "scenarios" / f"{ident_ok(body.scenario_id)}.json")
+    if body.hasard:
+        scn = tirer_au_sort(d, body.dossier)
+    else:
+        scn = lire(d / "scenarios" / f"{ident_ok(body.scenario_id)}.json")
     r = reglages()
     if not DEMO:
         IA()  # vérifie dès maintenant qu'une clé et des modèles sont configurés
     seance = {
         "id": uuid.uuid4().hex[:12], "scenario_id": scn["id"], "titre": scn["titre"],
         "debut": time.time(), "fin": None, "statut": "en_cours",
-        "messages": [], "transcription": [], "couts": [], "correction": None,
+        "messages": [], "transcription": [], "couts": [], "correction": None, "hasard": body.hasard,
         # L'IA et le modèle du patient restent les mêmes pendant toute la séance.
         "fournisseur": r["fournisseur"], "modele_patient": r["modeles"][r["fournisseur"]]["patient"],
     }
     ecrire(d / "seances" / f"{seance['id']}.json", seance)
     return {"id": seance["id"], "consigne": scn["consigne_etudiant"], "duree_minutes": scn["duree_minutes"],
-            "titre": scn["titre"], "identite": scn["patient_identite"],
+            "titre": scn["titre"], "identite": scn["patient_identite"], "hasard": body.hasard,
             "ia": f"{nom_f(seance['fournisseur'])} · {seance['modele_patient']}"}
 
 
@@ -643,7 +803,8 @@ def seances_terminees(d: Path) -> list:
 def carnet(x_etudiant: Optional[str] = Header(None)):
     d = dossier(x_etudiant)
     seances = seances_terminees(d)
-    scns = [lire(p) for p in (d / "scenarios").glob("*.json")]
+    scns = tous_scenarios(d)
+    rangement = {s["id"]: s.get("dossier", "") for s in scns}
     toutes = [lire(p) for p in (d / "seances").glob("*.json")]
     synth = lire(d / "synthese.json") if (d / "synthese.json").exists() else None
     couts = ([c for s in toutes for c in s["couts"]]
@@ -652,6 +813,7 @@ def carnet(x_etudiant: Optional[str] = Header(None)):
     return {
         "seances": [{
             "id": s["id"], "titre": s["titre"], "date": s["debut"],
+            "dossier": rangement.get(s["scenario_id"], ""), "hasard": s.get("hasard", False),
             "duree_s": int((s["fin"] or s["debut"]) - s["debut"]),
             "note": s["correction"]["note"], "note_max": s["correction"]["note_max"],
             "diagnostic_correct": s["correction"]["diagnostic_correct"],
