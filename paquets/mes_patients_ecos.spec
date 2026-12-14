@@ -16,7 +16,7 @@ a = Analysis(
     [os.path.join(RACINE, "lancer.py")],
     pathex=[RACINE],
     datas=[(os.path.join(RACINE, "static"), "static")] + collect_data_files("docx"),
-    hiddenimports=collect_submodules("uvicorn") + ["app", "fournisseurs"],
+    hiddenimports=collect_submodules("uvicorn") + collect_submodules("websockets") + ["app", "fournisseurs"],
     excludes=["tkinter", "numpy", "pymupdf.layout"],
 )
 # Allège le paquet : pièces optionnelles jamais utilisées ici (mise en page par IA de PyMuPDF,

@@ -325,9 +325,7 @@ for (const btn of document.querySelectorAll(".btn-ecouter")) {
   btn.onclick = () => {
     if (!("speechSynthesis" in window)) return alert("Ce navigateur ne sait pas lire à voix haute : utilise Chrome ou Edge.");
     speechSynthesis.cancel();
-    const femme = btn.dataset.sexe === "femme";
-    const u = new SpeechSynthesisUtterance(femme ? "Bonjour docteur. Je suis venue parce que j'ai mal au ventre depuis hier soir."
-      : "Bonjour docteur. J'ai mal à la poitrine depuis ce matin, et ça m'inquiète un peu.");
+    const u = new SpeechSynthesisUtterance("J'ai mal au cœur.");
     u.lang = "fr-FR";
     u.rate = vitesseVoix();
     const v = voixFr.find((v) => v.name === $(`#reglage-voix-${btn.dataset.sexe}`).value);
@@ -365,6 +363,11 @@ function finDePhrase(texte, depuis) {
 }
 
 // ---------------------------------------------------------------- écoute de l'étudiant (reconnaissance vocale)
+// Conversation en direct (Gemini Live) : état partagé, le code est plus bas.
+let liveDispo = false, voixLive = { femme: [], homme: [] };
+const live = { actif: false, connexion: false, ws: null, capture: null, lecture: null, sources: [], prochain: 0,
+  microCoupe: false, bq: null, bp: null, fermeture: Promise.resolve(), essais: 0, arretNiveau: null, raison: "" };
+
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let reco = null, ecoute = false, texteFinal = "", silence = null, arretNiveau = null;
 
@@ -386,7 +389,9 @@ const microChoisi = () => localStorage.getItem("ecos_micro") || "";
 async function ouvrirMicro() {
   const id = microChoisi();
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: id ? { deviceId: { exact: id } } : true });
+    // Annulation d'écho, réduction du bruit et volume automatique : une voix plus nette, donc mieux comprise.
+    const net = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    return await navigator.mediaDevices.getUserMedia({ audio: id ? { ...net, deviceId: { exact: id } } : net });
   } catch (e) {
     if (id && (e.name === "OverconstrainedError" || e.name === "NotFoundError")) {  // micro débranché
       localStorage.removeItem("ecos_micro");
@@ -396,7 +401,7 @@ async function ouvrirMicro() {
   }
 }
 // Barre de niveau sonore. Renvoie une fonction qui arrête tout (barre, micro).
-function afficherNiveau(flux, zone) {
+function afficherNiveau(flux, zone, surNiveau) {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   const analyse = ctx.createAnalyser();
   analyse.fftSize = 1024;
@@ -413,6 +418,7 @@ function afficherNiveau(flux, zone) {
     lisse = Math.max(pc, lisse * 0.85);
     zone.querySelector("i").style.width = lisse + "%";
     zone.classList.toggle("fort", lisse > 15);
+    if (surNiveau) surNiveau(db);
     image = requestAnimationFrame(tic);
   };
   tic();
@@ -423,33 +429,117 @@ function afficherNiveau(flux, zone) {
     zone.hidden = true;
   };
 }
-// Lance la reconnaissance sur le micro choisi quand le navigateur le permet (sinon : micro par défaut).
-function demarrerReco(r, flux) {
-  const piste = microChoisi() && flux ? flux.getAudioTracks()[0] : null;
-  if (piste) { try { return r.start(piste); } catch (_) {} }
-  r.start();
+// ---- Deux façons de transformer la voix en texte :
+//  « navigateur » : la reconnaissance vocale intégrée (gratuite, immédiate ; fiable dans Chrome, pas dans Edge) ;
+//  « ia » : la page enregistre la question et l'IA choisie la transcrit (fiable partout, une seconde de plus).
+let iaTranscrit = false;  // l'IA choisie sait transcrire (voir /api/config)
+const EDGE = /\bEdg\//.test(navigator.userAgent);
+function moteurReco() {
+  const choix = localStorage.getItem("ecos_reco") || "auto";
+  const ia = iaTranscrit && !!window.MediaRecorder;
+  if (choix === "ia") return ia ? "ia" : SR ? "navigateur" : null;
+  if (choix === "navigateur") return SR ? "navigateur" : ia ? "ia" : null;
+  return ia && (EDGE || !SR) ? "ia" : SR ? "navigateur" : ia ? "ia" : null;
+}
+
+// Enregistre le micro et s'arrête seul après 1 s de silence. surFin(blob ou null).
+// Renvoie { finir(envoyer) } pour arrêter à la main.
+function ecouterPourIA(flux, zone, surFin, attenteMax = 20000) {
+  const enreg = new MediaRecorder(flux), morceaux = [];
+  enreg.ondataavailable = (e) => e.data.size && morceaux.push(e.data);
+  const debut = Date.now();
+  let bruit = -45, parle = false, dernierSon = 0, fini = false, arret = null;
+  const finir = (envoyer) => {
+    if (fini) return;
+    fini = true;
+    enreg.onstop = () => {
+      arret();
+      surFin(envoyer && Date.now() - debut > 500 ? new Blob(morceaux, { type: enreg.mimeType }) : null);
+    };
+    enreg.stop();
+  };
+  arret = afficherNiveau(flux, zone, (db) => {
+    const t = Date.now();
+    bruit = db < bruit ? db : Math.min(db, bruit + 0.02);         // bruit de fond : suit vite les creux, lentement les hausses
+    if (db > Math.max(-50, bruit + 12)) { parle = true; dernierSon = t; }
+    if (parle && t - dernierSon > 1000) finir(true);              // 1 s de silence = fin de la question
+    else if (!parle && t - debut > attenteMax) finir(false);      // personne ne parle
+    else if (t - debut > 90000) finir(true);
+  });
+  enreg.start();
+  return { finir };
+}
+// Enregistrement du navigateur (webm, ogg…) -> WAV 16 kHz mono, lisible par toutes les IA.
+async function enWav(blob) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const son = await ctx.decodeAudioData(await blob.arrayBuffer());
+  ctx.close();
+  const F = 16000, hors = new OfflineAudioContext(1, Math.ceil(son.duration * F), F);
+  const source = hors.createBufferSource();
+  source.buffer = son;
+  source.connect(hors.destination);
+  source.start();
+  const pcm = (await hors.startRendering()).getChannelData(0);
+  const vue = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const ecrire = (o, t) => [...t].forEach((c, i) => vue.setUint8(o + i, c.charCodeAt(0)));
+  ecrire(0, "RIFF"); vue.setUint32(4, 36 + pcm.length * 2, true); ecrire(8, "WAVEfmt ");
+  vue.setUint32(16, 16, true); vue.setUint16(20, 1, true); vue.setUint16(22, 1, true);
+  vue.setUint32(24, F, true); vue.setUint32(28, F * 2, true); vue.setUint16(32, 2, true); vue.setUint16(34, 16, true);
+  ecrire(36, "data"); vue.setUint32(40, pcm.length * 2, true);
+  pcm.forEach((x, i) => vue.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
+  return new Blob([vue], { type: "audio/wav" });
+}
+async function transcrireParIA(blob) {
+  const fd = new FormData();
+  fd.append("audio", await enWav(blob), "question.wav");
+  return ((await api("/api/transcrire", { method: "POST", body: fd })).texte || "").trim();
 }
 
 function majMicro() {
   const b = $("#btn-micro");
+  if (live.actif) {  // conversation en direct : le micro reste ouvert
+    b.hidden = false;
+    b.disabled = false;
+    b.classList.toggle("actif", !live.microCoupe);
+    b.textContent = live.microCoupe ? "🎤 Rouvrir le micro" : "⏸ Couper le micro";
+    return;
+  }
   b.classList.toggle("actif", ecoute);
-  b.textContent = ecoute ? "⏹ J'ai fini" : enAttente ? "… le patient répond" : "🎤 Parler";
-  b.disabled = enAttente;
+  b.textContent = ecoute ? "⏹ J'ai fini" : transcription ? "… transcription" : enAttente ? "… le patient répond" : "🎤 Parler";
+  b.disabled = enAttente || transcription;
 }
+let ecouteIA = null, transcription = false;
 async function demarrerEcoute() {
-  if (!SR || ecoute || enAttente || enParole > 0 || seanceFinie) return;
+  const moteur = moteurReco();
+  if (live.actif || live.connexion) return;
+  if (!moteur || ecoute || enAttente || transcription || enParole > 0 || seanceFinie) return;
   ecoute = true;
   reco = null;
   majMicro();
   let flux = null;
   try { flux = await ouvrirMicro(); } catch (e) { etat("#micro-aide", messageMicro(e.name), true); }
   if (!ecoute) { flux && flux.getTracks().forEach((t) => t.stop()); return; }
+  if (flux) etat("#micro-aide", "");
+  if (moteur === "ia") {
+    if (!flux) { ecoute = false; return majMicro(); }
+    $("#interim").textContent = "Je t'écoute…";
+    ecouteIA = ecouterPourIA(flux, $("#niveau-micro"), async (blob) => {
+      ecouteIA = null;
+      ecoute = false;
+      $("#interim").textContent = "";
+      majMicro();
+      // L'enregistrement part directement chez le patient, qui l'écoute et répond (pas d'étape de transcription).
+      if (blob && seance && !seanceFinie) envoyer("", blob);
+    });
+    return;
+  }
   if (flux) arretNiveau = afficherNiveau(flux, $("#niveau-micro"));
   reco = new SR();
   reco.lang = "fr-FR";
   reco.continuous = true;
   reco.interimResults = true;
   texteFinal = "";
+  let entendu = false;
   reco.onresult = (e) => {
     let interim = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -457,6 +547,7 @@ async function demarrerEcoute() {
       if (r.isFinal) texteFinal += r[0].transcript + " ";
       else interim += r[0].transcript;
     }
+    entendu = true;
     $("#interim").textContent = texteFinal + interim;
     clearTimeout(silence);
     silence = setTimeout(() => reco && reco.stop(), 1800); // 1,8 s de silence = fin de la question
@@ -473,26 +564,36 @@ async function demarrerEcoute() {
     $("#interim").textContent = "";
     majMicro();
     if (t) envoyer(t);
+    else if (entendu) etat("#micro-aide", "Le navigateur a entendu ta voix mais n'a rendu aucun texte. Dans Réglages > Micro et son, choisis la transcription « Par l'IA ».", true);
   };
-  etat("#micro-aide", "");
-  try { demarrerReco(reco, flux); }
+  try { reco.start(); }
   catch (e) { reco.onend(); etat("#micro-aide", messageMicro(e.name || "inconnu"), true); }
 }
 function arreterEcoute(envoyerQuandMeme = true) {
+  if (ecouteIA) return ecouteIA.finir(envoyerQuandMeme);
   if (!reco) { ecoute = false; return majMicro(); }
   if (!envoyerQuandMeme) texteFinal = "";
   try { reco.stop(); } catch (_) {}
 }
 $("#btn-micro").onclick = () => {
+  if (live.actif) { live.microCoupe = !live.microCoupe; return majMicro(); }
   if (ecoute) return arreterEcoute(true);
   if (enParole) speechSynthesis.cancel(), (enParole = 0);
   demarrerEcoute();
 };
-if (!SR) {
-  $("#btn-micro").hidden = true;
-  $("#opt-auto").closest("label").hidden = true;
-  etat("#micro-aide", "La reconnaissance vocale n'est pas disponible dans ce navigateur : utilise Chrome ou Edge, ou tape tes questions.");
+// Le bouton « Parler » n'est proposé que si une des deux transcriptions est possible.
+function majDispoMicro() {
+  const possible = !!moteurReco();
+  $("#btn-micro").hidden = !possible;
+  $("#opt-auto").closest("label").hidden = !possible;
+  if (!possible) etat("#micro-aide", "La transcription de la voix n'est pas disponible ici : utilise Chrome ou Edge, ou tape tes questions.");
+  $("#reglage-reco").value = localStorage.getItem("ecos_reco") || "auto";
+  const actif = moteurReco();
+  $("#reco-actif").textContent = actif === "ia" ? "En ce moment : transcription par l'IA."
+    : actif === "navigateur" ? "En ce moment : transcription par le navigateur." + (EDGE ? " Elle marche mal dans Edge : préfère « Par l'IA » (avec Gemini, OpenAI ou Mistral)." : "")
+    : "Aucune transcription possible ici.";
 }
+$("#reglage-reco").onchange = (e) => { localStorage.setItem("ecos_reco", e.target.value); majDispoMicro(); };
 
 // ---------------------------------------------------------------- séance
 function bulle(role, texte) {
@@ -519,7 +620,7 @@ async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
   $("#conclusion").value = "";
   $("#cout-seance").textContent = "";
   etat("#fin-etat", "");
-  etat("#micro-aide", SR ? "Lis la consigne, puis clique sur « Parler » et commence la consultation. Une pause de 2 secondes envoie ta phrase." : $("#micro-aide").textContent);
+  etat("#micro-aide", moteurReco() ? "Lis la consigne, puis clique sur « Parler » et commence la consultation. Une courte pause envoie ta phrase." : $("#micro-aide").textContent);
   montrer("seance");
   // chrono
   const fin = Date.now() + seance.duree_minutes * 60000;
@@ -532,35 +633,54 @@ async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
   tic();
   chronoTimer = setInterval(tic, 1000);
   majMicro();
+  live.essais = 0;
+  if (modeLive()) demarrerLive();
 }
 
 function quitterSeance() {
   seanceFinie = true;
   clearInterval(chronoTimer);
+  arreterLive();
   arreterEcoute(false);
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   enParole = 0;
 }
 
-async function envoyer(texte) {
+const SEP_QUESTION = "\u001f";  // encadre, en début de réponse, la question comprise dans un enregistrement
+async function envoyer(texte, enregistrement) {
   if (enAttente || !seance || seanceFinie) return;
   enAttente = true;
   majMicro();
-  bulle("etudiant", texte);
-  const b = bulle("patient", "…");
+  const bq = bulle("etudiant", texte || "🎤 …");
+  const b = bulle("patient", "");
+  b.innerHTML = '<span class="points"><i></i><i></i><i></i></span>';
+  $("#reflexion").hidden = !$("#fil").hidden;  // transcription masquée : l'animation s'affiche à part
   let tout = "", dit = 0;
   try {
-    const r = await fetch(`/api/seances/${seance.id}/tour`, {
-      method: "POST", headers: { ...hdr(), "Content-Type": "application/json" }, body: JSON.stringify({ texte }),
-    });
+    let r;
+    if (enregistrement) {
+      const fd = new FormData();
+      fd.append("audio", await enWav(enregistrement), "question.wav");
+      r = await fetch(`/api/seances/${seance.id}/tour-vocal`, { method: "POST", headers: hdr(), body: fd });
+    } else {
+      r = await fetch(`/api/seances/${seance.id}/tour`, {
+        method: "POST", headers: { ...hdr(), "Content-Type": "application/json" }, body: JSON.stringify({ texte }),
+      });
+    }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `Erreur ${r.status}`);
     const lecteur = r.body.getReader(), dec = new TextDecoder();
     for (;;) {
       const { done, value } = await lecteur.read();
       if (done) break;
       tout += dec.decode(value, { stream: true });
+      if (tout.startsWith(SEP_QUESTION)) {  // la question entendue arrive en premier
+        const finQ = tout.indexOf(SEP_QUESTION, 1);
+        if (finQ < 0) continue;
+        bq.textContent = tout.slice(1, finQ);
+        tout = tout.slice(finQ + 1);
+      }
       const visible = tout.split(SEP)[0];
-      b.innerHTML = avecCrochets(visible) || "…";
+      if (visible.trim()) { b.innerHTML = avecCrochets(visible); $("#reflexion").hidden = true; }
       $("#fil").scrollTop = $("#fil").scrollHeight;
       const fin = finDePhrase(visible, dit);
       if (fin >= dit) { dire(visible.slice(dit, fin + 1)); dit = fin + 1; }
@@ -576,8 +696,10 @@ async function envoyer(texte) {
     }
   } catch (err) {
     b.remove();
+    if (enregistrement && bq.textContent === "🎤 …") bq.remove();  // question jamais comprise
     etat("#micro-aide", err.message, true);
   }
+  $("#reflexion").hidden = true;
   enAttente = false;
   majMicro();
   apresParole();
@@ -586,7 +708,11 @@ async function envoyer(texte) {
 $("#form-texte").addEventListener("submit", (e) => {
   e.preventDefault();
   const t = $("#texte").value.trim();
-  if (t) { arreterEcoute(false); envoyer(t); $("#texte").value = ""; }
+  if (!t) return;
+  $("#texte").value = "";
+  if (live.actif) return live.ws.send(JSON.stringify({ type: "texte", texte: t }));
+  arreterEcoute(false);
+  envoyer(t);
 });
 
 $("#btn-terminer").onclick = async () => {
@@ -594,6 +720,7 @@ $("#btn-terminer").onclick = async () => {
   if (!confirm("Terminer la station et lancer la correction ?")) return;
   quitterSeance();
   $("#btn-terminer").disabled = true;
+  await Promise.race([live.fermeture, new Promise((r) => setTimeout(r, 1500))]);  // le serveur range le dernier échange
   const nomIA = (seance.ia || "l'IA").split(" · ")[0];
   const fin = barreAttente("#fin-progression", "#fin-etat", `Correction par ${nomIA} (en général 20 à 60 secondes)`, 30);
   try {
@@ -718,6 +845,11 @@ async function majBandeauCle() {
   try {
     const cfg = await (await fetch("/api/config")).json();
     $("#bandeau-demo").hidden = !cfg.demo;
+    iaTranscrit = !!cfg.transcription;
+    liveDispo = !!cfg.live;
+    voixLive = cfg.voix_live || voixLive;
+    majReglagesLive();
+    majDispoMicro();
     const manque = !cfg.cle_configuree ? `Aucune clé ${cfg.nom_fournisseur} enregistrée.`
       : !cfg.modeles_configures ? `Choisis les modèles ${cfg.nom_fournisseur}.` : "";
     $("#bandeau-cle-texte").textContent = manque;
@@ -786,43 +918,242 @@ $("#reglage-micro").onchange = (e) => { localStorage.setItem("ecos_micro", e.tar
 navigator.mediaDevices?.addEventListener?.("devicechange", listerMicros);
 document.querySelector('nav button[data-vue="reglages"]').addEventListener("click", listerMicros);
 
-let testMicro = null;  // { arret, reco, minuteur }
+let testMicro = null;  // { arreter }
 function arreterTestMicro() {
   if (!testMicro) return;
   const t = testMicro;
   testMicro = null;
-  clearTimeout(t.minuteur);
-  try { t.reco && t.reco.stop(); } catch (_) {}
-  t.arret();
+  t.arreter();
   $("#btn-test-micro").textContent = "🎤 Tester le micro";
 }
 $("#btn-test-micro").onclick = async () => {
   if (testMicro) return arreterTestMicro();
+  const dire = (texte, erreur) => etat("#test-micro-etat", texte, erreur);
   let flux;
   try { flux = await ouvrirMicro(); }
-  catch (e) { return etat("#test-micro-etat", messageMicro(e.name), true); }
-  listerMicros();  // les noms des micros ne sont visibles qu'une fois le micro autorisé
-  testMicro = { arret: afficherNiveau(flux, $("#niveau-test")), reco: null };
+  catch (e) { return dire(messageMicro(e.name), true); }
+  listerMicros(); listerSorties();  // les noms ne sont visibles qu'une fois le micro autorisé
   $("#btn-test-micro").textContent = "⏹ Arrêter le test";
-  if (!SR) return etat("#test-micro-etat", "La barre montre que le micro marche, mais ce navigateur ne sait pas transformer la voix en texte : utilise Chrome ou Edge.", true);
-  etat("#test-micro-etat", "Dis une phrase, par exemple « Bonjour, je suis l'interne de garde ». La barre doit bouger quand tu parles.");
+  const moteur = moteurReco();
+  const consigne = "Dis une phrase, par exemple « Bonjour, je suis l'interne de garde ». La barre doit bouger quand tu parles.";
+  if (moteur === "ia") {
+    dire(consigne + " Le test s'arrête seul quand tu te tais.");
+    const e = ecouterPourIA(flux, $("#niveau-test"), async (blob) => {
+      testMicro = null;
+      $("#btn-test-micro").textContent = "🎤 Tester le micro";
+      if (!blob) return dire("Je n'ai rien entendu : la barre n'a pas bougé. Choisis un autre micro, ou vérifie les autorisations ci-dessous.", true);
+      dire("Transcription par l'IA…");
+      try {
+        const texte = await transcrireParIA(blob);
+        if (texte) dire(`✔ Le micro marche. J'ai compris : « ${texte} »`);
+        else dire("Le micro capte du son, mais l'IA n'a compris aucune parole : parle plus fort ou plus près du micro.", true);
+      } catch (err) { dire(err.message, true); }
+    }, 10000);
+    testMicro = { arreter: () => e.finir(true) };
+    return;
+  }
+  const arret = afficherNiveau(flux, $("#niveau-test"));
+  if (moteur !== "navigateur") {
+    testMicro = { arreter: arret };
+    return dire("La barre montre si le micro marche, mais aucune transcription n'est possible ici : utilise Chrome ou Edge, ou une IA qui transcrit la voix (Gemini, OpenAI, Mistral).", true);
+  }
+  dire(consigne);
   const r = new SR();
   r.lang = "fr-FR";
   r.interimResults = true;
   r.continuous = true;
-  let entendu = "", erreur = "";
+  let entendu = "", resultats = 0, erreur = "";
   r.onresult = (e) => {
-    entendu = [...e.results].map((x) => x[0].transcript).join(" ");
-    etat("#test-micro-etat", `J'entends : « ${entendu} »`);
+    resultats++;
+    entendu = [...e.results].map((x) => x[0].transcript).join(" ").trim();
+    if (entendu) dire(`J'entends : « ${entendu} »`);
   };
   r.onerror = (e) => { if (e.error !== "aborted") erreur = e.error; };
+  const minuteur = setTimeout(() => { try { r.stop(); } catch (_) {} }, 10000);
   r.onend = () => {
-    if (testMicro && testMicro.reco === r) arreterTestMicro();
-    if (erreur) etat("#test-micro-etat", messageMicro(erreur), true);
-    else if (entendu) etat("#test-micro-etat", `✔ Le micro marche. J'ai compris : « ${entendu} »`);
-    else etat("#test-micro-etat", "Je n'ai rien compris. Si la barre bougeait, vérifie ta connexion Internet ; sinon choisis un autre micro.", true);
+    clearTimeout(minuteur);
+    arret();
+    testMicro = null;
+    $("#btn-test-micro").textContent = "🎤 Tester le micro";
+    if (erreur) dire(messageMicro(erreur), true);
+    else if (entendu) dire(`✔ Le micro marche. J'ai compris : « ${entendu} »`);
+    else if (resultats) dire("Le navigateur a entendu ta voix mais n'a rendu aucun texte (problème connu de Microsoft Edge). Choisis la transcription « Par l'IA » ci-dessous, ou utilise Chrome.", true);
+    else dire("Je n'ai rien compris. Si la barre bougeait, vérifie ta connexion Internet ; sinon choisis un autre micro.", true);
   };
-  testMicro.reco = r;
-  testMicro.minuteur = setTimeout(() => { try { r.stop(); } catch (_) {} }, 10000);
-  try { demarrerReco(r, flux); } catch (e) { r.onend(); }
+  testMicro = { arreter: () => { try { r.stop(); } catch (_) {} } };
+  try { r.start(); } catch (e) { r.onend(); }
 };
+
+// Sortie son et autorisations : réglages du système, ouverts par l'application.
+async function ouvrirReglagesSysteme(quoi) {
+  try { await api(`/api/ouvrir-reglages-systeme?quoi=${quoi}`, { method: "POST" }); }
+  catch (err) { alert(err.message); }
+}
+$("#btn-sortie").onclick = () => ouvrirReglagesSysteme("son");
+$("#btn-autorisations").onclick = () => ouvrirReglagesSysteme("micro");
+async function listerSorties() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  const sorties = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audiooutput" && d.label);
+  const parDefaut = sorties.find((d) => d.deviceId === "default");
+  $("#reglage-sortie").innerHTML = `<option>${echap(parDefaut ? parDefaut.label : "Sortie son de l'ordinateur")}</option>`;
+}
+document.querySelector('nav button[data-vue="reglages"]').addEventListener("click", listerSorties);
+navigator.mediaDevices?.addEventListener?.("devicechange", listerSorties);
+
+// Transcription de la séance : repliable (pour s'entraîner à l'oreille seulement), choix retenu.
+function majTranscription() {
+  const ouverte = localStorage.getItem("ecos_transcription") !== "0";
+  $("#fil").hidden = !ouverte;
+  $("#btn-transcription").textContent = (ouverte ? "▾" : "▸") + " Transcription" + (ouverte ? "" : " (masquée)");
+  $("#btn-transcription").setAttribute("aria-expanded", String(ouverte));
+}
+$("#btn-transcription").onclick = () => {
+  localStorage.setItem("ecos_transcription", localStorage.getItem("ecos_transcription") === "0" ? "1" : "0");
+  majTranscription();
+};
+majTranscription();
+
+// ---------------------------------------------------------------- conversation en direct (Gemini Live)
+// Le micro reste ouvert : le son part en continu vers le serveur local, qui le relaie à Gemini Live ;
+// la voix du patient revient de la même façon, avec le texte de ce qui se dit des deux côtés.
+const modeLive = () => liveDispo && !!window.AudioWorkletNode && (localStorage.getItem("ecos_mode") || "live") === "live";
+const patientParle = () => !!live.lecture && live.prochain > live.lecture.currentTime - 0.25;
+
+async function demarrerLive() {
+  if (!seance || seanceFinie || live.connexion || live.actif) return;
+  const s = seance;
+  live.connexion = true;
+  live.raison = "";
+  etat("#micro-aide", "Connexion au patient…");
+  let flux;
+  try { flux = await ouvrirMicro(); }
+  catch (e) { live.connexion = false; return passerEnClassique(messageMicro(e.name)); }
+  if (seance !== s || seanceFinie) { live.connexion = false; return flux.getTracks().forEach((t) => t.stop()); }
+  const sexe = s.voix === "homme" ? "homme" : "femme";
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/seances/${s.id}/live`);
+  ws.binaryType = "arraybuffer";
+  live.ws = ws;
+  live.fermeture = new Promise((fini) => ws.addEventListener("close", fini));
+  let pret = false;
+  ws.onopen = () => ws.send(JSON.stringify({ type: "bonjour", etudiant, voix: localStorage.getItem("ecos_voix_live_" + sexe) || "" }));
+  ws.onmessage = async (e) => {
+    if (typeof e.data !== "string") return jouerLive(e.data);
+    const m = JSON.parse(e.data);
+    if (m.type === "pret") {
+      pret = true;
+      try { await capturerLive(flux); }
+      catch (err) { live.raison = "Ce navigateur ne permet pas la conversation en direct."; return ws.close(); }
+      live.connexion = false;
+      live.actif = true;
+      live.microCoupe = false;
+      $("#seance-ia").textContent = `Patient en direct · Gemini Live (voix ${m.voix})`;
+      $("#cout-seance").textContent = "Coût non affiché en direct";
+      etat("#micro-aide", "Le micro est ouvert : parle normalement, le patient te répond dès que tu te tais. Tu peux aussi taper ta question.");
+      majOptionsLive();
+      majMicro();
+    } else if (m.type === "erreur") {
+      live.raison = m.message;
+    } else if (m.type === "etudiant") {
+      if (live.bp) live.bq = live.bp = null;  // nouvelle question : nouvel échange
+      if (!live.bq) live.bq = bulle("etudiant", "");
+      live.bq.textContent = m.texte;
+      $("#fil").scrollTop = $("#fil").scrollHeight;
+    } else if (m.type === "patient") {
+      if (!live.bp) live.bp = bulle("patient", "");
+      live.bp.textContent = m.texte;
+      $("#fil").scrollTop = $("#fil").scrollHeight;
+    } else if (m.type === "tour") {
+      live.bq = live.bp = null;
+    } else if (m.type === "interrompu") {
+      taireLive();
+    }
+  };
+  ws.onclose = () => {
+    const etaitActif = live.actif;
+    nettoyerLive(flux);
+    if (seance !== s || seanceFinie) return;
+    // Coupure en cours de séance (Google limite la durée d'une session) : on se reconnecte, le patient garde le fil.
+    if (pret && etaitActif && live.essais < 3) { live.essais++; return demarrerLive(); }
+    passerEnClassique(live.raison || "La conversation en direct s'est interrompue.");
+  };
+}
+async function capturerLive(flux) {
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  await ctx.audioWorklet.addModule("/static/micro-worklet.js");
+  const capteur = new AudioWorkletNode(ctx, "capteur");
+  ctx.createMediaStreamSource(flux).connect(capteur);
+  const silence = new ArrayBuffer(1600);
+  capteur.port.onmessage = (e) => {
+    if (!live.ws || live.ws.readyState !== 1) return;
+    // Micro coupé, ou patient en train de parler (sauf si l'étudiant a choisi de pouvoir l'interrompre) :
+    // on envoie du silence, pour que le patient ne s'entende pas lui-même par les haut-parleurs.
+    const muet = live.microCoupe || (patientParle() && localStorage.getItem("ecos_live_interruption") !== "1");
+    live.ws.send(muet ? silence : e.data);
+  };
+  live.capture = ctx;
+  live.arretNiveau = afficherNiveau(flux, $("#niveau-micro"));
+}
+function jouerLive(tampon) {
+  if (!$("#opt-voix").checked) return;
+  const ctx = (live.lecture = live.lecture || new AudioContext());
+  if (ctx.state === "suspended") ctx.resume();
+  const pcm = new Int16Array(tampon, 0, Math.floor(tampon.byteLength / 2));
+  const son = ctx.createBuffer(1, pcm.length, 24000);
+  const canal = son.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) canal[i] = pcm[i] / 32768;
+  const source = ctx.createBufferSource();
+  source.buffer = son;
+  source.connect(ctx.destination);
+  const debut = Math.max(ctx.currentTime + 0.04, live.prochain);
+  source.start(debut);
+  live.prochain = debut + son.duration;
+  live.sources.push(source);
+  source.onended = () => { live.sources = live.sources.filter((x) => x !== source); };
+}
+function taireLive() {
+  live.sources.forEach((x) => { try { x.stop(); } catch (_) {} });
+  live.sources = [];
+  live.prochain = 0;
+}
+function nettoyerLive(flux) {
+  taireLive();
+  if (live.arretNiveau) live.arretNiveau(), (live.arretNiveau = null);
+  else if (flux) flux.getTracks().forEach((t) => t.stop());
+  if (live.capture) live.capture.close(), (live.capture = null);
+  live.actif = live.connexion = false;
+  live.ws = live.bq = live.bp = null;
+  majOptionsLive();
+}
+function arreterLive() {
+  if (live.ws && live.ws.readyState <= 1) live.ws.close();
+}
+function passerEnClassique(raison) {
+  if (!seance || seanceFinie) return;
+  $("#seance-ia").textContent = "Patient joué par " + seance.ia;
+  etat("#micro-aide", `${raison} La séance continue en mode classique : clique sur « Parler » ou tape ta question.`, true);
+  majDispoMicro();
+  majMicro();
+}
+// En direct, la voix est celle de Gemini et le micro reste ouvert : ces deux options n'ont plus d'objet.
+function majOptionsLive() {
+  $("#opt-auto").closest("label").hidden = live.actif || !moteurReco();
+  $("#opt-voix-choix").closest("label").hidden = live.actif;
+}
+
+// Réglages > Conversation avec le patient
+function majReglagesLive() {
+  $("#reglage-mode").value = localStorage.getItem("ecos_mode") || "live";
+  $("#mode-actif").textContent = modeLive() ? "En ce moment : conversation en direct."
+    : liveDispo ? "En ce moment : mode classique."
+    : "En ce moment : mode classique. La conversation en direct demande une clé Gemini (Google), choisie comme IA ci-dessus.";
+  for (const sexe of ["femme", "homme"]) {
+    const sel = $("#reglage-voix-live-" + sexe);
+    sel.innerHTML = (voixLive[sexe] || []).map((v) => `<option>${echap(v)}</option>`).join("");
+    const choisie = localStorage.getItem("ecos_voix_live_" + sexe);
+    if (choisie && (voixLive[sexe] || []).includes(choisie)) sel.value = choisie;
+    sel.onchange = (e) => localStorage.setItem("ecos_voix_live_" + sexe, e.target.value);
+  }
+  $("#reglage-interruption").checked = localStorage.getItem("ecos_live_interruption") === "1";
+}
+$("#reglage-mode").onchange = (e) => { localStorage.setItem("ecos_mode", e.target.value); majReglagesLive(); };
+$("#reglage-interruption").onchange = (e) => localStorage.setItem("ecos_live_interruption", e.target.checked ? "1" : "0");

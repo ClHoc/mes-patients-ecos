@@ -100,7 +100,9 @@
       </details>
     </div>
     <div class="carte">
+      <button type="button" id="btn-transcription" class="replier" aria-expanded="true">▾ Transcription</button>
       <div id="fil" class="fil"></div>
+      <div id="reflexion" class="reflexion" hidden>Le patient réfléchit <span class="points"><i></i><i></i><i></i></span></div>
       <div id="interim" class="interim"></div>
       <div id="niveau-micro" class="niveau" hidden title="Niveau du micro : la barre bouge quand tu parles"><i></i></div>
       <div class="commandes">
@@ -233,7 +235,26 @@
       <p id="modeles-etat" class="etat"></p>
     </div>
     <div class="carte">
+      <h2>Conversation avec le patient</h2>
+      <div class="form-voix">
+        <label>Mode
+          <select id="reglage-mode">
+            <option value="live">En direct : le patient t'entend et répond en une seconde (Gemini)</option>
+            <option value="classique">Classique : une question, puis une réponse</option>
+          </select>
+        </label>
+      </div>
+      <p id="mode-actif" class="aide"></p>
+      <p class="aide">En direct, le micro reste ouvert et tu parles comme dans une vraie consultation. La voix est celle de Gemini (pas Denise ni Henri) et le coût de la séance n'est pas affiché.</p>
+      <div class="form-voix">
+        <label>Voix en direct, femme <select id="reglage-voix-live-femme"></select></label>
+        <label>Voix en direct, homme <select id="reglage-voix-live-homme"></select></label>
+      </div>
+      <label class="case"><input type="checkbox" id="reglage-interruption"> Pouvoir couper la parole au patient (à cocher seulement avec un casque : avec des haut-parleurs, le patient s'entendrait lui-même)</label>
+    </div>
+    <div class="carte">
       <h2>Voix du patient</h2>
+      <p class="aide">Ces réglages concernent le mode classique.</p>
       <p class="aide">La voix change toute seule selon que la personne qui parle est une femme ou un homme. Ce sont les voix françaises de cet ordinateur : la liste dépend de ton système et de ton navigateur. Les voix « Natural » (Denise, Henri…) sont les plus réalistes et sont proposées par Microsoft Edge.</p>
       <div class="form-voix">
         <label>Voix femme <select id="reglage-voix-femme"></select></label>
@@ -256,8 +277,28 @@
       </div>
       <div id="niveau-test" class="niveau" hidden><i></i></div>
       <p id="test-micro-etat" class="etat"></p>
-      <p class="aide"><strong>Sortie (haut-parleurs ou casque)</strong> : la voix du patient sort par la sortie son choisie dans l'ordinateur ; le navigateur ne permet pas de la changer ici. Pour utiliser ton casque, choisis-le dans Windows (icône haut-parleur en bas à droite de l'écran) ou sur Mac (Réglages Système &gt; Son), puis clique sur ▶ Écouter ci-dessus.</p>
-      <p class="aide">La reconnaissance vocale fonctionne dans Chrome et Edge (pas dans Firefox) et a besoin d'Internet.</p>
+      <div class="form-voix">
+        <label>Transcription de ta voix
+          <select id="reglage-reco">
+            <option value="auto">Automatique (recommandé)</option>
+            <option value="ia">Par l'IA : fiable partout, une à deux secondes de plus</option>
+            <option value="navigateur">Par le navigateur : immédiate, fiable dans Chrome seulement</option>
+          </select>
+        </label>
+      </div>
+      <p id="reco-actif" class="aide"></p>
+      <p class="aide">Avec « Par l'IA », ta question est enregistrée puis envoyée à l'IA choisie (Gemini, OpenAI ou Mistral ; pas Claude) qui la met par écrit. Le coût est minime (quelques centimes par heure de parole) et n'est pas compté dans le coût affiché de la séance.</p>
+      <div class="form-voix">
+        <label>Sortie (haut-parleurs ou casque) <select id="reglage-sortie" disabled><option>Sortie son de l'ordinateur</option></select></label>
+        <button type="button" id="btn-sortie">🔈 Choisir la sortie…</button>
+      </div>
+      <p class="aide">La voix du patient sort toujours par la sortie son de l'ordinateur : le navigateur ne peut pas en choisir une autre. « Choisir la sortie… » ouvre directement le bon réglage de Windows ou du Mac pour passer sur ton casque ; ensuite, clique sur ▶ Écouter pour vérifier.</p>
+      <h3>Autorisations du micro</h3>
+      <p class="aide">Si le test dit que le micro est bloqué, il y a deux autorisations à vérifier :</p>
+      <ol class="aide">
+        <li><strong>Le navigateur</strong> : clique sur l'icône à gauche de l'adresse (en haut de la fenêtre), puis mets « Micro » sur « Autoriser » et recharge la page.</li>
+        <li><strong>L'ordinateur</strong> : <button type="button" id="btn-autorisations" class="lien">ouvrir les autorisations du micro</button> et vérifie que l'accès au micro est activé pour les applications et pour ton navigateur.</li>
+      </ol>
     </div>
     <div class="carte">
       <h2>Mes données</h2>

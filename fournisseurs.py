@@ -68,7 +68,10 @@ FOURNISSEURS = {
             "Clique sur Get API key, puis Create API key, copie la clé et colle-la ici.",
         ],
         # Alias stables, très disponibles : utilisés automatiquement si le modèle choisi est surchargé (503).
-        "secours": ["gemini-flash-latest", "gemini-flash-lite-latest"],
+        # Chaque modèle a son propre quota chez Google : plusieurs secours valent mieux qu'un.
+        "secours": ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"],
+        # Conversation orale en temps réel (API Live), du plus récent au plus ancien.
+        "live": ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"],
         "note": "Google propose en général une offre gratuite limitée (nombre de requêtes par jour). "
                 "Les modèles les plus récents ou en préversion sont souvent surchargés (erreur 503) : "
                 "« gemini-flash-latest » est le choix le plus fiable. "
@@ -224,8 +227,26 @@ class CompatibleOpenAI:
     #    et on s'en souvient pour ne plus l'envoyer à ce modèle.
     _refusees: dict = {}
 
-    def _appel(self, nouvelles_tentatives: Optional[int] = None, **kw):
-        client = self.c if nouvelles_tentatives is None else self.c.with_options(max_retries=nouvelles_tentatives)
+    _efforts: dict = {}  # (fournisseur, modèle) -> niveau de réflexion le plus bas accepté
+
+    def _appel(self, nouvelles_tentatives: Optional[int] = None, delai: Optional[float] = None,
+               efforts: Optional[List[str]] = None, **kw):
+        """efforts : niveaux de réflexion à essayer dans l'ordre (le premier accepté est retenu pour ce modèle)."""
+        client = self.c
+        if nouvelles_tentatives is not None or delai is not None:
+            client = self.c.with_options(**({"max_retries": nouvelles_tentatives} if nouvelles_tentatives is not None else {}),
+                                         **({"timeout": delai} if delai is not None else {}))
+        if efforts:
+            cle = (self.f, kw.get("model"))
+            connus = [CompatibleOpenAI._efforts[cle]] if cle in CompatibleOpenAI._efforts else efforts
+            for i, effort in enumerate(connus):
+                try:
+                    rep = client.chat.completions.create(**kw, **({"reasoning_effort": effort} if effort else {}))
+                    CompatibleOpenAI._efforts[cle] = effort
+                    return rep
+                except openai.BadRequestError:
+                    if i == len(connus) - 1:
+                        raise
         options = ["reasoning_effort", "response_format", "stream_options"]
         cle_cache = (self.f, kw.get("model"))
         refusees = CompatibleOpenAI._refusees.setdefault(cle_cache, set())
@@ -293,15 +314,24 @@ class CompatibleOpenAI:
                 messages += [{"role": "assistant", "content": brut},
                              {"role": "user", "content": f"Ce JSON n'est pas conforme au schéma ({e.errors()[:3]}). Renvoie l'objet JSON complet et corrigé, sans texte autour."}]
 
-    def patient(self, systeme: str, historique: list, question: str, modele: str, effort: str) -> Iterator:
+    def patient(self, systeme: str, historique: list, question, modele: str, effort: str,
+                delai: Optional[float] = None) -> Iterator:
+        """question : texte, ou liste de parties (texte + enregistrement). delai : secondes d'attente
+        maximum sans rien recevoir (ensuite on passe au modèle de secours)."""
         kw = dict(model=modele, stream=True,
-                  messages=[{"role": "system", "content": systeme}] + historique + [{"role": "user", "content": question}],
-                  **self._effort(effort))
+                  messages=[{"role": "system", "content": systeme}] + historique + [{"role": "user", "content": question}])
+        # Le patient répond en une phrase : pas besoin de réflexion, elle ne fait qu'ajouter des secondes d'attente.
+        # « none » ou « minimal » selon ce que le modèle accepte, « low » sinon.
+        if self.f == "gemini":
+            efforts = ["none", "minimal", "low", ""]
+        else:
+            efforts = None
+            kw.update(self._effort(effort))
         if self.f == "openai":
             kw["stream_options"] = {"include_usage": True}
         texte, refus = "", False
-        # Pendant l'oral, on n'insiste pas : si le modèle est surchargé, on passe vite au modèle de secours.
-        for morceau in self._appel(nouvelles_tentatives=2, **kw):
+        # Pendant l'oral, on n'insiste pas : si le modèle est surchargé ou muet, on passe tout de suite au secours.
+        for morceau in self._appel(nouvelles_tentatives=0, delai=delai, efforts=efforts, **kw):
             for choix in morceau.choices or []:
                 if choix.delta and choix.delta.content:
                     texte += choix.delta.content
@@ -313,6 +343,48 @@ class CompatibleOpenAI:
     def texte(self, consigne: str, modele: str):
         rep = self._appel(model=modele, messages=[{"role": "user", "content": consigne}], **self._effort("medium"))
         return rep.choices[0].message.content or "", None
+
+    # -- transcription de la voix de l'étudiant (fichier WAV) --
+    MODELES_TRANSCRIPTION = {
+        "openai": ["gpt-4o-mini-transcribe", "whisper-1"],
+        "mistral": ["voxtral-mini-latest"],
+    }
+    CONSIGNE_TRANSCRIPTION = (
+        "Transcris mot pour mot, en français, ce que dit la personne dans cet enregistrement (un étudiant en médecine "
+        "qui interroge un patient). Réponds uniquement par la transcription, sans guillemets ni commentaire. "
+        "Garde les mots tels qu'ils sont dits, sans les reformuler ; si un mot est peu audible, choisis le terme "
+        "médical le plus plausible dans ce contexte. "
+        "S'il n'y a aucune parole compréhensible, réponds par le seul mot : RIEN")
+
+    def transcrire(self, wav: bytes, modeles_chat: List[str], contexte: str = "") -> str:
+        """Texte prononcé dans un enregistrement WAV. modeles_chat : modèles à essayer (Gemini).
+        contexte : sujet de la consultation, pour mieux reconnaître le vocabulaire."""
+        sujet = f"Consultation médicale en français. Sujet : {contexte}." if contexte else "Consultation médicale en français."
+        client = self.c.with_options(max_retries=1, timeout=30)
+        if self.f == "gemini":  # le plus rapide d'abord
+            modeles_chat = sorted(modeles_chat, key=lambda m: "lite" not in m)
+        if self.f in self.MODELES_TRANSCRIPTION:
+            derniere = None
+            for modele in self.MODELES_TRANSCRIPTION[self.f]:
+                try:
+                    rep = client.audio.transcriptions.create(model=modele, file=("question.wav", wav, "audio/wav"),
+                                                             language="fr", **({"prompt": sujet} if self.f == "openai" else {}))
+                    return (rep.text or "").strip()
+                except (openai.NotFoundError, openai.BadRequestError, openai.PermissionDeniedError) as e:
+                    derniere = e
+            raise derniere
+        # Gemini : l'enregistrement est joint à un message.
+        audio = {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav).decode(), "format": "wav"}}
+        derniere = None
+        for modele in modeles_chat:
+            try:
+                rep = self._appel(nouvelles_tentatives=1, model=modele, reasoning_effort="low", messages=[
+                    {"role": "user", "content": [{"type": "text", "text": self.CONSIGNE_TRANSCRIPTION + "\n" + sujet}, audio]}])
+                texte = (rep.choices[0].message.content or "").strip().strip("«»\" ").strip()
+                return "" if texte.upper().rstrip(".") == "RIEN" else texte
+            except (openai.APIStatusError, openai.APIConnectionError) as e:
+                derniere = e
+        raise derniere
 
     def tester(self):
         self.c.models.list()
@@ -371,6 +443,13 @@ def traduire_erreur(e: Exception, nom_fournisseur: str) -> ErreurIA:
         return ErreurIA(403, f"Ta clé {nom_fournisseur} n'a pas accès à ce modèle.")
     if isinstance(e, introuvable):
         return ErreurIA(404, f"Modèle introuvable chez {nom_fournisseur} : choisis-en un autre dans Réglages.")
+    if isinstance(e, (anthropic.APITimeoutError, openai.APITimeoutError)):
+        return ErreurIA(503, f"{nom_fournisseur} ne répond pas (délai dépassé). Réessaie dans un instant.")
+    if isinstance(e, limite) and "free_tier" in msg.lower():
+        # Offre gratuite de Google : un petit quota par modèle. Un autre modèle peut encore répondre.
+        return ErreurIA(429, f"Quota gratuit de {nom_fournisseur} épuisé pour ce modèle. Attends un peu, choisis un autre "
+                             "modèle dans Réglages (par exemple « flash-lite »), ou active la facturation sur "
+                             "aistudio.google.com : une station coûte alors quelques centimes et n'est plus limitée.")
     if isinstance(e, limite):
         if "quota" in msg.lower() or "credit" in msg.lower() or "billing" in msg.lower():
             return ErreurIA(402, f"Crédit ou quota épuisé sur ton compte {nom_fournisseur}.")

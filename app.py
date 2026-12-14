@@ -6,6 +6,8 @@ carnet de révision.
 Lancement :  python -m uvicorn app:app --port 8000
 Mode démo (sans clé API, réponses factices) :  $env:ECOS_DEMO="1"
 """
+import asyncio
+import base64
 import io
 import json
 import os
@@ -21,7 +23,8 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import unquote
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -101,10 +104,21 @@ class IA:
                 raise HTTPException(400, f"Choisis le modèle « {role} » de {nom_f(self.f)} dans Réglages.")
         self.api = F.creer(self.f, cle)
 
+    # Modèles qui viennent d'échouer (quota, surcharge) : on les saute un moment au lieu d'y revenir à chaque question.
+    _a_eviter: dict = {}  # (fournisseur, modèle) -> heure jusqu'à laquelle l'éviter
+
     def essais(self, role: str, modele: Optional[str] = None) -> list:
-        """Le modèle choisi, puis les modèles de secours du fournisseur (sans doublon)."""
+        """Le modèle choisi, puis les modèles de secours du fournisseur (sans doublon),
+        en mettant à la fin ceux qui viennent d'échouer."""
         premier = modele or self.modeles[role]
-        return [premier] + [m for m in F.FOURNISSEURS[self.f].get("secours", []) if m != premier]
+        tous = [premier] + [m for m in F.FOURNISSEURS[self.f].get("secours", []) if m != premier]
+        evites = [m for m in tous if IA._a_eviter.get((self.f, m), 0) > time.time()]
+        return [m for m in tous if m not in evites] + evites
+
+    def eviter(self, modele: str, e: Exception):
+        """Note qu'un modèle vient d'échouer : 10 minutes pour un quota épuisé, 2 pour une surcharge."""
+        code = F.traduire_erreur(e, "").code
+        IA._a_eviter[(self.f, modele)] = time.time() + (600 if code == 429 else 120)
 
     @staticmethod
     def surcharge(e: Exception) -> bool:
@@ -120,7 +134,10 @@ class IA:
             try:
                 return appel(m), m
             except Exception as e:  # noqa: BLE001
-                if not self.surcharge(e) or i == len(essais) - 1:
+                if not self.surcharge(e):
+                    raise
+                self.eviter(m, e)
+                if i == len(essais) - 1:
                     raise
 
     def erreur(self, e: Exception) -> HTTPException:
@@ -243,7 +260,7 @@ PROMPT_PATIENT = """Tu es le patient standardisé (le comédien) d'une station d
 Règles du jeu :
 - Tu es le patient, du début à la fin. Tu n'es ni médecin, ni assistant, ni examinateur. Si l'étudiant sort du cadre ou te demande la réponse, tu restes dans ton rôle (« Je ne sais pas, docteur, c'est vous le médecin. »).
 - Parle comme un vrai patient : langage courant, phrases simples, à l'oral. Pas de vocabulaire médical sauf s'il figure dans la fiche (par exemple le nom d'un médicament que tu prends).
-- Réponses courtes : une à trois phrases. Jamais de liste, de titre ni de mise en forme.
+- Réponses très courtes, comme à l'oral : une phrase, deux au maximum, 25 mots au plus. Tu réponds uniquement à la question posée, puis tu t'arrêtes et tu laisses l'étudiant poser la suivante. Tu ne racontes jamais toute ton histoire d'un coup, même si la question est large (« Racontez-moi », « Que se passe-t-il ? ») : dans ce cas tu donnes une seule information, la plus évidente. Seule exception : ton discours spontané de début de consultation, que tu peux dire en entier. Jamais de liste, de titre ni de mise en forme.
 - En début de consultation, tu ne donnes que ton discours spontané. Une information « sur demande » n'est donnée que si l'étudiant pose une question qui s'y rapporte. À question vague, réponse vague ; à question précise, réponse précise. Ne donne pas plusieurs informations d'un coup si on ne te les demande pas.
 - Si la fiche ne contient pas la réponse à une question, réponds de façon plausible et neutre (« Non, pas que je sache. », « Je ne crois pas. »), sans ajouter de symptôme ni d'élément qui orienterait vers un autre diagnostic.
 - Ne dis jamais le diagnostic et ne le suggère pas.
@@ -368,6 +385,29 @@ def quitter():
     return {"ok": True}
 
 
+# Réglages du système que la page peut faire ouvrir (le navigateur n'y a pas accès lui-même).
+REGLAGES_SYSTEME = {
+    "son": {"win32": "ms-settings:sound", "darwin": "x-apple.systempreferences:com.apple.preference.sound"},
+    "micro": {"win32": "ms-settings:privacy-microphone",
+              "darwin": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"},
+}
+
+
+@app.post("/api/ouvrir-reglages-systeme")
+def ouvrir_reglages_systeme(quoi: str):
+    adresse = REGLAGES_SYSTEME.get(quoi, {}).get(sys.platform)
+    if not adresse:
+        raise HTTPException(400, "Ouvre les réglages son de ton ordinateur à la main.")
+    try:
+        if sys.platform == "win32":
+            os.startfile(adresse)  # noqa: S606
+        else:
+            subprocess.Popen(["open", adresse])
+    except OSError as e:
+        raise HTTPException(500, f"Impossible d'ouvrir les réglages : {e}")
+    return {"ok": True}
+
+
 @app.post("/api/ouvrir-donnees")
 def ouvrir_donnees():
     """Ouvre le dossier des données (scénarios, historique, réglages) dans l'explorateur."""
@@ -389,6 +429,10 @@ def config():
     f = r["fournisseur"]
     return {"demo": DEMO, "fournisseur": f, "nom_fournisseur": nom_f(f), "version": VERSION, "donnees": str(DATA),
             "cle_configuree": bool(r["cles"].get(f)),
+            # L'IA choisie sait-elle transcrire la voix ? (Claude ne reçoit pas de son.)
+            "transcription": DEMO or (f != "claude" and bool(r["cles"].get(f))),
+            # Conversation orale en temps réel (Gemini Live) : seulement avec Gemini.
+            "live": not DEMO and f == "gemini" and bool(r["cles"].get(f)), "voix_live": VOIX_LIVE,
             "modeles_configures": all(r["modeles"][f].get(k) for k in ("patient", "correction"))}
 
 
@@ -756,27 +800,115 @@ def voix_du_patient(scn: dict) -> str:
     return "homme" if h > f else "femme"
 
 
+@app.post("/api/transcrire")
+async def transcrire(audio: UploadFile = File(...), x_etudiant: Optional[str] = Header(None)):
+    """Transforme en texte ce que l'étudiant vient de dire (enregistrement WAV fait par la page)."""
+    dossier(x_etudiant)
+    wav = await audio.read()
+    if len(wav) > 8_000_000:
+        raise HTTPException(400, "Enregistrement trop long : fais des phrases plus courtes.")
+    if DEMO:
+        time.sleep(0.6)
+        return {"texte": "Bonjour, où avez-vous mal ?"}
+    ia = IA()
+    if not hasattr(ia.api, "transcrire"):
+        raise HTTPException(400, f"{nom_f(ia.f)} ne sait pas transcrire la voix : choisis « Navigateur » dans Réglages > Micro et son.")
+    # Pour transcrire, un modèle rapide et disponible d'abord ; le modèle du patient en dernier recours.
+    modeles = F.FOURNISSEURS[ia.f].get("secours", []) + [ia.modeles["patient"]]
+    try:
+        return {"texte": await run_in_threadpool(ia.api.transcrire, wav, modeles)}
+    except Exception as e:  # noqa: BLE001
+        raise ia.erreur(e)
+
+
 SEP = "\u001e"  # sépare le texte du patient des métadonnées en fin de flux
+
+
+SEP_QUESTION = "\u001f"  # encadre, en début de flux, la question comprise dans un enregistrement
+PAS_COMPRIS = "Je n'ai pas compris ta question : parle un peu plus fort ou plus près du micro, puis réessaie."
+CONSIGNE_VOCALE = (
+    "L'étudiant vient de te parler : écoute l'enregistrement joint jusqu'au bout. Ta réponse a deux parties.\n"
+    "1. Sur la première ligne, entre doubles crochets [[ et ]], la transcription mot pour mot de TOUT ce que "
+    "l'étudiant dit dans l'enregistrement (ses propres mots, sans les reformuler ni les raccourcir ; si un mot est "
+    "peu audible, le terme médical le plus plausible dans cette consultation).\n"
+    "2. À la ligne suivante, ta réponse de patient à ce qu'il vient de dire.\n"
+    "Si l'enregistrement ne contient aucune parole compréhensible, réponds uniquement : [[RIEN]]")
+
+
+class QuestionEntendue(str):
+    """Dans le flux du patient : la question transcrite (None-like si le modèle ne l'a pas donnée)."""
+
+
+def separer_question(morceaux):
+    """Retire le « [[question]] » du début de la réponse et le rend à part, en premier."""
+    tampon, fait = "", False
+    for m in morceaux:
+        if isinstance(m, F.FinPatient):
+            if not fait:
+                yield QuestionEntendue("?")
+                yield tampon
+            yield m
+            return
+        if fait:
+            yield m
+            continue
+        tampon += m
+        trouve = re.match(r"\s*\[\[(.*?)\]\]\s*", tampon, re.S)
+        debut = tampon.lstrip()
+        if trouve:
+            fait = True
+            yield QuestionEntendue(trouve.group(1).strip())
+            if tampon[trouve.end():]:
+                yield tampon[trouve.end():]
+        elif len(tampon) > 500 or (len(debut) >= 2 and not debut.startswith("[[")):
+            fait = True  # le modèle n'a pas suivi la consigne : on transcrira à part
+            yield QuestionEntendue("?")
+            yield tampon
 
 
 @app.post("/api/seances/{seance_id}/tour")
 def tour(seance_id: str, body: Tour, x_etudiant: Optional[str] = Header(None)):
+    return un_tour(seance_id, x_etudiant, body.texte.strip()[:2000], None)
+
+
+@app.post("/api/seances/{seance_id}/tour-vocal")
+async def tour_vocal(seance_id: str, audio: UploadFile = File(...), x_etudiant: Optional[str] = Header(None)):
+    """Comme /tour, mais la question arrive en enregistrement (WAV) : le patient l'écoute directement."""
+    wav = await audio.read()
+    if len(wav) > 8_000_000:
+        raise HTTPException(400, "Enregistrement trop long : fais des phrases plus courtes.")
+    return await run_in_threadpool(un_tour, seance_id, x_etudiant, "", wav)
+
+
+def un_tour(seance_id: str, x_etudiant: Optional[str], texte: str, wav: Optional[bytes]):
     d = dossier(x_etudiant)
     chemin = d / "seances" / f"{ident_ok(seance_id)}.json"
     seance = lire(chemin)
     if seance["statut"] != "en_cours":
         raise HTTPException(400, "Séance terminée.")
     scn = lire(d / "scenarios" / f"{seance['scenario_id']}.json")
-    texte = body.texte.strip()[:2000]
-    if not texte:
+    if not texte and not wav:
         raise HTTPException(400, "Question vide.")
     t = int(time.time() - seance["debut"])
     ia = None if DEMO else IA(seance.get("fournisseur", "claude"))
+    if wav and ia and not hasattr(ia.api, "transcrire"):
+        raise HTTPException(400, f"{nom_f(ia.f)} ne reçoit pas de son : choisis la transcription « Par le navigateur » dans Réglages.")
+    # Gemini écoute l'enregistrement et répond dans le même appel ; les autres IA transcrivent d'abord.
+    direct = bool(wav) and ia is not None and ia.f == "gemini"
 
     def flux():
+        nonlocal texte
         texte_patient, fin = "", F.FinPatient(usd=0.0)
         modele = seance.get("modele_patient", "")
         try:
+            if wav and not direct:
+                texte = "Bonjour, où avez-vous mal ?" if DEMO else ia.api.transcrire(
+                    wav, [ia.modeles["patient"]], f"{scn['titre']} ({scn['specialite']})")
+                texte = texte.strip()[:2000]
+                if not texte:
+                    yield SEP + json.dumps({"erreur": PAS_COMPRIS})
+                    return
+                yield SEP_QUESTION + texte + SEP_QUESTION
             if DEMO:
                 texte_patient = demo_patient(scn, texte, len(seance["transcription"]))
                 for mot in texte_patient.split(" "):
@@ -787,17 +919,38 @@ def tour(seance_id: str, body: Tour, x_etudiant: Optional[str] = Header(None)):
                 essais = ia.essais("patient", seance["modele_patient"])
                 for i, modele in enumerate(essais):
                     try:
-                        for morceau in ia.api.patient(PROMPT_PATIENT + fiche_patient(scn), seance["messages"], texte,
-                                                      modele, PATIENT_EFFORT):
-                            if isinstance(morceau, F.FinPatient):
+                        question = texte if not direct else [
+                            {"type": "text", "text": CONSIGNE_VOCALE},
+                            {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav).decode(), "format": "wav"}}]
+                        # Sans réponse au bout de quelques secondes, on passe au modèle suivant (le dernier a plus de temps).
+                        delai = {} if ia.f == "claude" else {"delai": (10 if direct else 6) if i < len(essais) - 1 else 40}
+                        morceaux = ia.api.patient(PROMPT_PATIENT + fiche_patient(scn), seance["messages"], question,
+                                                  modele, PATIENT_EFFORT, **delai)
+                        for morceau in (separer_question(morceaux) if direct else morceaux):
+                            if isinstance(morceau, QuestionEntendue):
+                                texte = str(morceau)
+                                if texte == "?":  # pas de transcription dans la réponse : on la demande à part
+                                    texte = ia.api.transcrire(wav, F.FOURNISSEURS[ia.f].get("secours", []) + [modele],
+                                                              f"{scn['titre']} ({scn['specialite']})")
+                                texte = texte.strip()[:2000]
+                                if not texte or texte.upper().rstrip(".") == "RIEN":
+                                    yield SEP + json.dumps({"erreur": PAS_COMPRIS})
+                                    return
+                                yield SEP_QUESTION + texte + SEP_QUESTION
+                            elif isinstance(morceau, F.FinPatient):
                                 fin = morceau
+                                if direct:
+                                    fin.contenu = texte_patient  # sans la transcription entre crochets
                             else:
                                 texte_patient += morceau
                                 yield morceau
                         break
                     except Exception as e:  # noqa: BLE001
-                        # Modèle surchargé avant d'avoir répondu : on passe au modèle de secours.
-                        if texte_patient or not ia.surcharge(e) or i == len(essais) - 1:
+                        # Modèle surchargé, muet ou à court de quota avant d'avoir répondu : on passe au secours.
+                        if texte_patient or not ia.surcharge(e):
+                            raise
+                        ia.eviter(modele, e)
+                        if i == len(essais) - 1:
                             raise
             if fin.refus:
                 yield "[Le patient ne répond pas à cette question : reformule-la.]"
@@ -822,6 +975,167 @@ def tour(seance_id: str, body: Tour, x_etudiant: Optional[str] = Header(None)):
         yield SEP + json.dumps(meta)
 
     return StreamingResponse(flux(), media_type="text/plain; charset=utf-8")
+
+
+# ---- Conversation en direct (Gemini Live) ---------------------------------
+# La page envoie le son du micro en continu et reçoit la voix du patient ; ce serveur fait le relais
+# avec Gemini (la clé ne quitte pas l'ordinateur) et note au passage ce qui se dit.
+LIVE_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+VOIX_LIVE = {"femme": ["Aoede", "Kore", "Leda", "Zephyr"], "homme": ["Charon", "Puck", "Orus", "Fenrir"]}
+REGLES_ORAL = """
+
+Particularités de cette consultation : elle se déroule à l'oral, en temps réel, et l'étudiant entend directement ta voix.
+- Tu parles toujours en français, avec le ton et les émotions du personnage (inquiet, fatigué, douloureux…).
+- N'utilise jamais de crochets ni d'indications écrites : tout ce que tu produis est prononcé. Les règles ci-dessus sur les crochets sont remplacées par ceci : si l'étudiant dit qu'il t'examine ou demande un examen, dis « Résultat de l'examen : » suivi du résultat de la fiche, ou « non précisé dans le scénario » si la fiche n'en parle pas.
+- Ne parle pas le premier : attends que l'étudiant s'adresse à toi. Si tu n'as pas compris ce qu'il a dit, demande-lui simplement de répéter.
+"""
+
+
+@app.websocket("/api/seances/{seance_id}/live")
+async def seance_live(ws: WebSocket, seance_id: str):
+    import websockets  # fourni avec uvicorn
+
+    await ws.accept()
+
+    async def refuser(message: str):
+        await ws.send_json({"type": "erreur", "message": message})
+        await ws.close()
+
+    try:
+        # Premier message de la page : qui parle, et avec quelle voix le patient doit répondre.
+        bonjour = json.loads(await asyncio.wait_for(ws.receive_text(), 10))
+        etudiant, voix = str(bonjour.get("etudiant", "")), str(bonjour.get("voix", ""))
+        d = dossier(etudiant)
+        chemin = d / "seances" / f"{ident_ok(seance_id)}.json"
+        seance = lire(chemin)
+        scn = lire(d / "scenarios" / f"{seance['scenario_id']}.json")
+    except WebSocketDisconnect:
+        return
+    except (HTTPException, OSError, ValueError, KeyError, asyncio.TimeoutError):
+        return await refuser("Séance introuvable.")
+    cle = reglages()["cles"].get("gemini")
+    if DEMO or not cle or seance["statut"] != "en_cours":
+        return await refuser("La conversation en direct n'est pas disponible pour cette séance.")
+
+    systeme = PROMPT_PATIENT + fiche_patient(scn) + REGLES_ORAL
+    if seance["transcription"]:  # reprise après une coupure : le patient doit se souvenir de ce qui a été dit
+        systeme += "\nLa consultation a déjà commencé. Voici ce qui s'est dit jusqu'ici, continue à partir de là :\n" + transcription_txt(seance)
+    sexe = voix_du_patient(scn)
+    nom_voix = voix if voix in VOIX_LIVE[sexe] else VOIX_LIVE[sexe][0]
+
+    g, modele, pourquoi = None, "", ""
+    for modele in F.FOURNISSEURS["gemini"]["live"]:
+        try:
+            g = await websockets.connect(LIVE_URL, additional_headers={"x-goog-api-key": cle}, max_size=None, open_timeout=8)
+            await g.send(json.dumps({"setup": {
+                "model": "models/" + modele,
+                "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
+                    "languageCode": "fr-FR", "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": nom_voix}}}},
+                "systemInstruction": {"parts": [{"text": systeme}]},
+                "inputAudioTranscription": {}, "outputAudioTranscription": {},
+                # Le patient répond après une demi-seconde de silence.
+                "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 500, "prefixPaddingMs": 200}},
+            }}))
+            if "setupComplete" in json.loads(await asyncio.wait_for(g.recv(), 8)):
+                break
+            await g.close()
+            g = None
+        except Exception as e:  # noqa: BLE001  (modèle refusé, quota, réseau… : on essaie le suivant)
+            pourquoi = str(e)[:200]
+            if g is not None:
+                await g.close()
+            g = None
+    if g is None:
+        if "quota" in pourquoi.lower():
+            return await refuser("Quota gratuit de Gemini Live épuisé pour le moment : la séance continue en mode classique.")
+        return await refuser("Gemini Live ne répond pas : la séance continue en mode classique.")
+    await ws.send_json({"type": "pret", "modele": modele, "voix": nom_voix})
+
+    tour = {"q": "", "r": "", "t": None}
+
+    def noter_tour():
+        """Range dans la séance la question et la réponse en cours (pour la correction et le carnet)."""
+        q, r = tour["q"].strip(), tour["r"].strip()
+        if not q and not r:
+            return
+        actuelle = lire(chemin)  # la séance a pu être terminée entre-temps
+        if actuelle["statut"] != "en_cours":
+            return
+        maintenant = int(time.time() - actuelle["debut"])
+        if q:
+            actuelle["transcription"].append({"role": "etudiant", "texte": q, "t": tour["t"] if tour["t"] is not None else maintenant})
+        if r:
+            actuelle["transcription"].append({"role": "patient", "texte": r, "t": maintenant})
+        actuelle["messages"] += [{"role": "user", "content": q or "(inaudible)"}, {"role": "assistant", "content": r or "…"}]
+        actuelle["couts"].append({"type": "tour_live", "usd": None})  # Google ne donne pas le prix d'un tour en direct
+        actuelle["live"] = modele
+        ecrire(chemin, actuelle)
+        tour.update(q="", r="", t=None)
+
+    def debut_question():
+        if tour["r"]:           # une nouvelle question commence alors qu'une réponse était en cours
+            noter_tour()
+        if tour["t"] is None:
+            tour["t"] = int(time.time() - seance["debut"])
+
+    async def page_vers_gemini():
+        while True:
+            m = await ws.receive()
+            if m["type"] == "websocket.disconnect":
+                return
+            if m.get("bytes"):  # son du micro : PCM 16 bits, 16 kHz, mono
+                await g.send(json.dumps({"realtimeInput": {"audio": {
+                    "data": base64.b64encode(m["bytes"]).decode(), "mimeType": "audio/pcm;rate=16000"}}}))
+            elif m.get("text"):
+                j = json.loads(m["text"])
+                if j.get("type") == "texte" and str(j.get("texte", "")).strip():  # question tapée au clavier
+                    texte = str(j["texte"]).strip()[:2000]
+                    debut_question()
+                    tour["q"] = texte
+                    await ws.send_json({"type": "etudiant", "texte": texte})
+                    await g.send(json.dumps({"clientContent": {
+                        "turns": [{"role": "user", "parts": [{"text": texte}]}], "turnComplete": True}}))
+
+    async def gemini_vers_page():
+        async for brut in g:
+            sc = json.loads(brut).get("serverContent") or {}
+            if "inputTranscription" in sc and sc["inputTranscription"].get("text"):
+                debut_question()
+                tour["q"] += sc["inputTranscription"]["text"]
+                await ws.send_json({"type": "etudiant", "texte": tour["q"].strip()})
+            for partie in (sc.get("modelTurn") or {}).get("parts", []):
+                if "inlineData" in partie:  # voix du patient : PCM 16 bits, 24 kHz, mono
+                    await ws.send_bytes(base64.b64decode(partie["inlineData"]["data"]))
+            if "outputTranscription" in sc and sc["outputTranscription"].get("text"):
+                tour["r"] += sc["outputTranscription"]["text"]
+                await ws.send_json({"type": "patient", "texte": tour["r"].strip()})
+            if sc.get("interrupted"):  # l'étudiant a coupé la parole au patient
+                await ws.send_json({"type": "interrompu"})
+            if sc.get("turnComplete"):
+                await run_in_threadpool(noter_tour)
+                await ws.send_json({"type": "tour"})
+
+    taches = [asyncio.create_task(page_vers_gemini()), asyncio.create_task(gemini_vers_page())]
+    try:
+        finies, _ = await asyncio.wait(taches, return_when=asyncio.FIRST_COMPLETED)
+        if taches[1] in finies:  # Gemini a fermé (durée maximale d'une session, coupure réseau…)
+            try:
+                await ws.send_json({"type": "ferme"})
+            except Exception:  # noqa: BLE001
+                pass
+    finally:
+        for t in taches:
+            t.cancel()
+        await asyncio.gather(*taches, return_exceptions=True)
+        noter_tour()
+        try:
+            await g.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            await ws.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @app.post("/api/seances/{seance_id}/terminer")

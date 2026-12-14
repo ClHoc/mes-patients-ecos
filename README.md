@@ -54,6 +54,17 @@ Colle la clé dans Réglages puis clique sur Enregistrer : l'application vérifi
 
 Les clés sont enregistrées en clair dans `data/reglages.json`, sur ton PC uniquement. Ne les partage pas et ne partage pas ce fichier. Les scénarios d'entraînement ne contiennent pas de données de vrais patients : garde-le ainsi, surtout avec une offre gratuite.
 
+## Parler avec le patient
+
+Deux modes, à choisir dans **Réglages > Conversation avec le patient** :
+
+- **En direct** (avec une clé Gemini) : le micro reste ouvert et tu parles comme dans une vraie consultation. Le patient t'entend et commence à répondre environ une seconde après la fin de ta phrase, avec une voix féminine ou masculine selon le scénario. Ce qui se dit s'affiche au fur et à mesure et sert à la correction. Avec un casque, tu peux cocher l'option qui permet de lui couper la parole. Le coût de la séance n'est pas affiché dans ce mode. Si la connexion en direct échoue, la séance continue en mode classique.
+- **Classique** (toutes les IA) : tu cliques sur « Parler », tu poses ta question, le patient répond. La voix est celle de l'ordinateur ; dans Microsoft Edge, les voix « Natural » (Denise, Henri) sont les plus réalistes, et l'application choisit seule une voix de femme ou d'homme.
+
+Dans **Réglages > Micro et son**, tu choisis ton micro, tu le testes (une barre montre le niveau sonore, puis ta phrase s'affiche) et tu trouves les raccourcis vers les réglages son et les autorisations du micro de l'ordinateur. En mode classique, ta voix est mise par écrit soit par le navigateur (Chrome), soit par l'IA (automatique dans Edge, où la reconnaissance du navigateur marche mal).
+
+**Offre gratuite de Gemini** : Google limite le nombre de requêtes par modèle (par exemple 20). Quand un modèle est à court, l'application passe seule à un autre, mais pour s'entraîner sans limite il faut activer la facturation sur aistudio.google.com ; une station coûte alors quelques centimes.
+
 ## Dossiers et station au hasard
 
 - **Dossiers** : dans **Scénarios**, clique sur **Nouveau dossier** (par exemple « Cardiologie » ou « DFASM 2 »). Choisis le dossier au moment d'importer une fiche, ou déplace un scénario avec le menu à côté de « Lancer ». Supprimer un dossier ne supprime pas ses scénarios : ils passent dans « Non classés ».
