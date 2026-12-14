@@ -1,0 +1,694 @@
+"""
+Prototype « Mes Patients ECOS » : une IA (Claude, OpenAI, Gemini ou Mistral) joue le patient standardisé à partir du
+scénario déposé par l'étudiant, corrige la séance selon la grille et tient un
+carnet de révision.
+
+Lancement :  python -m uvicorn app:app --port 8000
+Mode démo (sans clé API, réponses factices) :  $env:ECOS_DEMO="1"
+"""
+import io
+import json
+import os
+import re
+import time
+import unicodedata
+import uuid
+from pathlib import Path
+from typing import List, Optional
+from urllib.parse import unquote
+
+from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import fournisseurs as F
+
+# --------------------------------------------------------------------------
+# Configuration
+# --------------------------------------------------------------------------
+# Effort du patient : bas = réponses rapides (important pour l'oral).
+PATIENT_EFFORT = os.environ.get("ECOS_PATIENT_EFFORT", "low")
+CORRECTION_EFFORT = os.environ.get("ECOS_CORRECTION_EFFORT", "high")
+DEMO = os.environ.get("ECOS_DEMO") == "1"
+
+ROOT = Path(__file__).parent
+DATA = ROOT / "data"
+DATA.mkdir(exist_ok=True)
+FICHIER_REGLAGES = DATA / "reglages.json"
+
+
+# --------------------------------------------------------------------------
+# Réglages : IA choisie, une clé et deux modèles par fournisseur
+# (enregistrés uniquement sur ce PC, dans data/reglages.json)
+# --------------------------------------------------------------------------
+def reglages() -> dict:
+    r = {"fournisseur": "claude",
+         "cles": {f: "" for f in F.FOURNISSEURS},
+         "modeles": {f: dict(m) for f, m in F.DEFAUTS_MODELES.items()}}
+    if FICHIER_REGLAGES.exists():
+        lu = json.loads(FICHIER_REGLAGES.read_text(encoding="utf-8"))
+        if "cle_api" in lu:  # ancien format (Claude seul)
+            lu = {"cles": {"claude": lu.get("cle_api", "")},
+                  "modeles": {"claude": {"patient": lu.get("modele_patient"), "correction": lu.get("modele_correction")}}}
+        if lu.get("fournisseur") in F.FOURNISSEURS:
+            r["fournisseur"] = lu["fournisseur"]
+        r["cles"].update({k: v for k, v in lu.get("cles", {}).items() if k in F.FOURNISSEURS})
+        for f, m in lu.get("modeles", {}).items():
+            if f in F.FOURNISSEURS:
+                r["modeles"][f].update({k: v for k, v in m.items() if v})
+    if os.environ.get("ANTHROPIC_API_KEY") and not r["cles"]["claude"]:
+        r["cles"]["claude"] = os.environ["ANTHROPIC_API_KEY"]
+    return r
+
+
+def nom_f(f: str) -> str:
+    return F.FOURNISSEURS[f]["nom"]
+
+
+class IA:
+    """Le fournisseur actif (ou imposé), avec sa clé et ses modèles."""
+
+    def __init__(self, fournisseur: Optional[str] = None):
+        r = reglages()
+        self.f = fournisseur or r["fournisseur"]
+        cle = r["cles"].get(self.f, "")
+        if not cle:
+            raise HTTPException(400, f"Aucune clé {nom_f(self.f)} : ajoute-la dans l'onglet Réglages.")
+        self.modeles = r["modeles"][self.f]
+        for role in ("patient", "correction"):
+            if not self.modeles.get(role):
+                raise HTTPException(400, f"Choisis le modèle « {role} » de {nom_f(self.f)} dans Réglages.")
+        self.api = F.creer(self.f, cle)
+
+    def erreur(self, e: Exception) -> HTTPException:
+        err = F.traduire_erreur(e, nom_f(self.f))
+        return HTTPException(err.code, err.message)
+
+
+def somme(couts: list) -> dict:
+    """Total des coûts connus ; incomplet si un fournisseur ne donne pas de prix."""
+    return {"usd": sum(c["usd"] or 0 for c in couts), "incomplet": any(c["usd"] is None for c in couts)}
+
+
+# --------------------------------------------------------------------------
+# Stockage (fichiers JSON, un dossier par étudiant)
+# --------------------------------------------------------------------------
+def dossier(etudiant: Optional[str]) -> Path:
+    nom = unicodedata.normalize("NFKD", unquote(etudiant or "")).strip()
+    nom = "".join(c for c in nom if not unicodedata.combining(c))
+    slug = re.sub(r"[^a-z0-9_-]", "", nom.lower().replace(" ", "_"))[:40]
+    if not slug:
+        raise HTTPException(400, "Indique ton prénom pour ouvrir ton carnet.")
+    d = DATA / slug
+    (d / "scenarios").mkdir(parents=True, exist_ok=True)
+    (d / "seances").mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def lire(p: Path) -> dict:
+    if not p.exists():
+        raise HTTPException(404, "Introuvable.")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def ecrire(p: Path, obj: dict) -> None:
+    p.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def ident_ok(i: str) -> str:
+    if not re.fullmatch(r"[a-f0-9]{12}", i):
+        raise HTTPException(400, "Identifiant invalide.")
+    return i
+
+
+# --------------------------------------------------------------------------
+# Schémas (sorties structurées de Claude)
+# --------------------------------------------------------------------------
+class InfoSurDemande(BaseModel):
+    theme: str
+    reponse: str
+
+
+class ItemGrille(BaseModel):
+    critere: str
+    points: float
+
+
+class Scenario(BaseModel):
+    titre: str
+    specialite: str
+    consigne_etudiant: str
+    duree_minutes: int
+    patient_identite: str
+    motif_consultation: str
+    discours_spontane: str
+    infos_sur_demande: List[InfoSurDemande]
+    comportement: str
+    questions_du_patient: List[str]
+    resultats_examen_clinique: str
+    diagnostic_attendu: str
+    diagnostics_differentiels: List[str]
+    grille: List[ItemGrille]
+    grille_generee: bool
+
+
+class ItemCorrige(BaseModel):
+    critere: str
+    points_obtenus: float
+    points_max: float
+    justification: str
+
+
+class Correction(BaseModel):
+    note: float
+    note_max: float
+    items: List[ItemCorrige]
+    diagnostic_evoque_par_etudiant: str
+    diagnostic_correct: bool
+    points_forts: List[str]
+    points_a_ameliorer: List[str]
+    questions_oubliees: List[str]
+    communication: str
+    notions_a_reviser: List[str]
+    synthese: str
+
+
+# --------------------------------------------------------------------------
+# Prompts
+# --------------------------------------------------------------------------
+PROMPT_IMPORT = """Voici un scénario d'ECOS (examen clinique objectif structuré) déposé par un étudiant en médecine : fiche du patient standardisé, consigne et/ou grille d'évaluation, éventuellement en plusieurs pages ou photos.
+
+Remplis la fiche structurée à partir de ce document :
+- consigne_etudiant : la consigne lue par l'étudiant avant d'entrer (contexte, tâche demandée).
+- discours_spontane : ce que le patient dit de lui-même en début de consultation.
+- infos_sur_demande : chaque information que le patient ne donne que si on lui pose la question (thème court + réponse telle que le patient la formulerait).
+- comportement : attitude, émotions, phrases-clés à placer.
+- questions_du_patient : les questions que le patient doit poser à l'étudiant.
+- resultats_examen_clinique : ce qu'on communique à l'étudiant s'il examine le patient.
+- grille : les items de la grille d'évaluation avec leurs points.
+
+Règles :
+- Reprends fidèlement le contenu clinique du document. N'invente aucun symptôme, antécédent ou résultat. Si une rubrique n'est pas renseignée, écris « non précisé » (ou une liste vide).
+- Seule exception : si le document ne contient pas de grille, propose une grille raisonnable pour ce type de station (10 à 20 items) et mets grille_generee à true. Sinon grille_generee vaut false.
+- duree_minutes : la durée indiquée, sinon 8.
+"""
+
+PROMPT_PATIENT = """Tu es le patient standardisé (le comédien) d'une station d'ECOS, une épreuve orale où un étudiant en médecine t'interroge pour poser un diagnostic. Tu joues le rôle décrit dans la fiche ci-dessous. Ce que tu écris est lu à voix haute par une synthèse vocale.
+
+Règles du jeu :
+- Tu es le patient, du début à la fin. Tu n'es ni médecin, ni assistant, ni examinateur. Si l'étudiant sort du cadre ou te demande la réponse, tu restes dans ton rôle (« Je ne sais pas, docteur, c'est vous le médecin. »).
+- Parle comme un vrai patient : langage courant, phrases simples, à l'oral. Pas de vocabulaire médical sauf s'il figure dans la fiche (par exemple le nom d'un médicament que tu prends).
+- Réponses courtes : une à trois phrases. Jamais de liste, de titre ni de mise en forme.
+- En début de consultation, tu ne donnes que ton discours spontané. Une information « sur demande » n'est donnée que si l'étudiant pose une question qui s'y rapporte. À question vague, réponse vague ; à question précise, réponse précise. Ne donne pas plusieurs informations d'un coup si on ne te les demande pas.
+- Si la fiche ne contient pas la réponse à une question, réponds de façon plausible et neutre (« Non, pas que je sache. », « Je ne crois pas. »), sans ajouter de symptôme ni d'élément qui orienterait vers un autre diagnostic.
+- Ne dis jamais le diagnostic et ne le suggère pas.
+- Si l'étudiant dit qu'il t'examine ou demande un examen, donne le résultat de la fiche entre crochets, par exemple : [Examen : auscultation cardiaque normale]. Si la fiche ne précise rien pour cet examen : [Examen : non précisé dans le scénario].
+- Tu peux indiquer une attitude non verbale entre crochets courts, par exemple [grimace] ou [soupire]. Le texte entre crochets n'est pas lu à voix haute.
+- Joue les émotions et le comportement de la fiche. Pose les questions du patient au moment opportun, par exemple quand l'étudiant annonce ce qu'il pense ou propose la suite.
+
+Fiche du patient :
+"""
+
+PROMPT_CORRECTION = """Tu es examinateur d'ECOS. Voici le scénario d'une station (avec sa grille d'évaluation) et la transcription de la séance d'entraînement d'un étudiant en médecine face au patient standardisé. La transcription vient d'une reconnaissance vocale : elle peut contenir des fautes de transcription, ne les sanctionne pas.
+
+Évalue la séance :
+- items : reprends chaque item de la grille, attribue les points obtenus (0, partiel ou total) en justifiant brièvement à partir de ce que l'étudiant a réellement dit. note et note_max sont les sommes.
+- diagnostic_evoque_par_etudiant : le diagnostic que l'étudiant a annoncé ou écrit (« aucun » s'il n'en a pas évoqué), et diagnostic_correct s'il correspond au diagnostic attendu.
+- questions_oubliees : les questions importantes qu'il n'a pas posées.
+- communication : un court commentaire sur la relation avec le patient (présentation, empathie, reformulation, explications, clôture).
+- notions_a_reviser : notions de cours précises à revoir (pas de généralités).
+- synthese : 3 à 5 phrases d'encouragement et de conseils concrets, en tutoyant l'étudiant.
+
+Sois exigeant mais juste, comme un vrai jury. Ce retour sert à l'entraînement et ne remplace pas une correction officielle.
+"""
+
+PROMPT_CARNET = """Voici l'historique des séances d'entraînement aux ECOS d'un étudiant en médecine (scénario, note, points à améliorer, questions oubliées, notions à réviser). Rédige pour lui une synthèse de révision courte, en tutoyant :
+1. Sa progression (notes dans le temps).
+2. Ses erreurs récurrentes, d'une station à l'autre.
+3. Les notions à réviser en priorité.
+4. Les stations à refaire, et pourquoi.
+Texte simple, sans tableau, 250 mots au maximum. Ne donne pas de conseil médical à propos de vrais patients.
+"""
+
+
+def fiche_patient(scn: dict) -> str:
+    champs = [
+        "patient_identite", "motif_consultation", "discours_spontane",
+        "infos_sur_demande", "comportement", "questions_du_patient",
+        "resultats_examen_clinique", "diagnostic_attendu", "diagnostics_differentiels",
+    ]
+    fiche = {k: scn[k] for k in champs}
+    fiche["diagnostic_attendu"] = (
+        scn["diagnostic_attendu"] + "  (À NE JAMAIS RÉVÉLER : sert seulement à rester cohérent.)"
+    )
+    return json.dumps(fiche, ensure_ascii=False, indent=1, sort_keys=True)
+
+
+def transcription_txt(seance: dict) -> str:
+    lignes = []
+    for t in seance["transcription"]:
+        qui = "ÉTUDIANT" if t["role"] == "etudiant" else "PATIENT"
+        lignes.append(f"[{t['t']:>4}s] {qui} : {t['texte']}")
+    return "\n".join(lignes) or "(séance vide)"
+
+
+# --------------------------------------------------------------------------
+# Mode démo (aucun appel à Claude)
+# --------------------------------------------------------------------------
+DEMO_SCENARIO = {
+    "titre": "Douleur thoracique chez un homme de 58 ans",
+    "specialite": "Cardiologie / urgences",
+    "consigne_etudiant": "Vous êtes interne aux urgences. M. Bernard, 58 ans, consulte pour une douleur dans la poitrine. Menez l'interrogatoire, annoncez votre hypothèse diagnostique principale et la prise en charge immédiate. Durée : 8 minutes.",
+    "duree_minutes": 8,
+    "patient_identite": "Jean Bernard, 58 ans, chauffeur routier, marié",
+    "motif_consultation": "Douleur dans la poitrine depuis ce matin",
+    "discours_spontane": "Bonjour docteur. J'ai mal à la poitrine depuis ce matin, ça m'inquiète un peu.",
+    "infos_sur_demande": [
+        {"theme": "début douleur", "reponse": "Ça a commencé vers 7 heures, en portant des cartons, et ça n'est pas passé depuis."},
+        {"theme": "type serre", "reponse": "Ça serre, comme un étau sur la poitrine."},
+        {"theme": "irradiation bras mâchoire", "reponse": "Oui, ça descend dans le bras gauche, et un peu dans la mâchoire."},
+        {"theme": "tabac fume cigarette", "reponse": "Je fume un paquet par jour depuis mes 20 ans."},
+        {"theme": "antécédents maladie traitement médicaments", "reponse": "J'ai de la tension, je prends de l'amlodipine. Et du cholestérol, mais j'ai arrêté le traitement."},
+        {"theme": "famille père mère", "reponse": "Mon père a fait un infarctus à 55 ans."},
+        {"theme": "transpiration sueurs nausée", "reponse": "Oui, j'ai eu des sueurs tout à l'heure, et un peu envie de vomir."},
+    ],
+    "comportement": "Inquiet, se tient la poitrine, minimise au début (« c'est sûrement rien »).",
+    "questions_du_patient": ["C'est grave docteur ?", "Je vais pouvoir reprendre la route demain ?"],
+    "resultats_examen_clinique": "TA 160/95, FC 98, auscultation normale, pas de souffle, pouls périphériques présents et symétriques.",
+    "diagnostic_attendu": "Syndrome coronarien aigu (infarctus du myocarde probable)",
+    "diagnostics_differentiels": ["Dissection aortique", "Embolie pulmonaire", "Péricardite"],
+    "grille": [
+        {"critere": "Se présente et vérifie l'identité", "points": 1},
+        {"critere": "Caractérise la douleur (début, type, durée)", "points": 2},
+        {"critere": "Recherche l'irradiation", "points": 1},
+        {"critere": "Recherche les signes associés (sueurs, nausées, dyspnée)", "points": 1},
+        {"critere": "Recherche les facteurs de risque cardiovasculaire", "points": 2},
+        {"critere": "Recherche les antécédents familiaux", "points": 1},
+        {"critere": "Demande l'examen clinique et l'ECG", "points": 1},
+        {"critere": "Évoque un syndrome coronarien aigu", "points": 2},
+        {"critere": "Explique la prise en charge urgente au patient", "points": 1},
+    ],
+    "grille_generee": False,
+}
+
+
+def demo_patient(scn: dict, question: str, n_tours: int) -> str:
+    q = question.lower()
+    if re.search(r"examin|ausculter|tension|pouls", q):
+        return f"[Examen : {scn['resultats_examen_clinique']}]"
+    for info in scn["infos_sur_demande"]:
+        if any(len(m) > 3 and m in q for m in info["theme"].lower().split()):
+            return info["reponse"]
+    if n_tours == 0:
+        return scn["discours_spontane"]
+    return "Je ne sais pas trop, docteur. [hausse les épaules] (mode démo : réponses factices)"
+
+
+# --------------------------------------------------------------------------
+# Application
+# --------------------------------------------------------------------------
+app = FastAPI(title="Mes Patients ECOS")
+
+
+@app.get("/")
+def accueil():
+    return FileResponse(ROOT / "static" / "index.html")
+
+
+@app.get("/api/config")
+def config():
+    r = reglages()
+    f = r["fournisseur"]
+    return {"demo": DEMO, "fournisseur": f, "nom_fournisseur": nom_f(f),
+            "cle_configuree": bool(r["cles"].get(f)),
+            "modeles_configures": all(r["modeles"][f].get(k) for k in ("patient", "correction"))}
+
+
+# ---- Réglages -------------------------------------------------------------
+def cle_masquee(cle: str) -> str:
+    return f"{cle[:6]}…{cle[-4:]}" if len(cle) > 12 else ("enregistrée" if cle else "")
+
+
+@app.get("/api/reglages")
+def lire_reglages():
+    r = reglages()
+    return {
+        "fournisseur": r["fournisseur"],
+        "fournisseurs": [{
+            "id": f, "nom": d["nom"], "console": d["console"], "etapes": d["etapes"], "note": d["note"],
+            "cle_masquee": cle_masquee(r["cles"].get(f, "")),
+            "modele_patient": r["modeles"][f].get("patient", ""),
+            "modele_correction": r["modeles"][f].get("correction", ""),
+            "cout_calcule": f == "claude",
+        } for f, d in F.FOURNISSEURS.items()],
+    }
+
+
+class NouveauxReglages(BaseModel):
+    fournisseur: str                       # fournisseur concerné par la modification
+    activer: bool = False                  # en faire l'IA utilisée
+    cle_api: Optional[str] = None          # None = ne pas changer ; "" = effacer
+    modele_patient: Optional[str] = None
+    modele_correction: Optional[str] = None
+
+
+def modeles_disponibles(f: str) -> list:
+    r = reglages()
+    if f == "claude":
+        return F.Claude.lister_modeles(None)
+    if not r["cles"].get(f):
+        return []
+    return F.creer(f, r["cles"][f]).lister_modeles()
+
+
+@app.post("/api/reglages")
+def ecrire_reglages(body: NouveauxReglages):
+    f = body.fournisseur
+    if f not in F.FOURNISSEURS:
+        raise HTTPException(400, "Fournisseur inconnu.")
+    r = reglages()
+    if body.cle_api is not None:
+        cle = body.cle_api.strip()
+        prefixe = F.FOURNISSEURS[f]["prefixe"]
+        if cle and prefixe and not cle.startswith(prefixe):
+            raise HTTPException(400, f"Une clé {nom_f(f)} commence par « {prefixe} ».")
+        r["cles"][f] = cle
+    for role, v in (("patient", body.modele_patient), ("correction", body.modele_correction)):
+        if v is not None:
+            v = v.strip()
+            if f == "claude" and v not in F.MODELES_CLAUDE:
+                raise HTTPException(400, "Modèle inconnu.")
+            r["modeles"][f][role] = v
+    if body.activer:
+        r["fournisseur"] = f
+    ecrire(FICHIER_REGLAGES, r)
+    # Nouvelle clé sans modèle choisi : on propose des modèles économiques de la liste à jour.
+    if f != "claude" and r["cles"][f] and not all(r["modeles"][f].get(k) for k in ("patient", "correction")):
+        try:
+            ids = [m["id"] for m in modeles_disponibles(f)]
+            for role in ("patient", "correction"):
+                if not r["modeles"][f].get(role):
+                    r["modeles"][f][role] = F.CompatibleOpenAI.suggestion(ids, role)
+            ecrire(FICHIER_REGLAGES, r)
+        except Exception:  # noqa: BLE001 - la clé sera vérifiée par le test
+            pass
+    return lire_reglages()
+
+
+@app.get("/api/reglages/modeles")
+def lister_modeles(fournisseur: str):
+    if fournisseur not in F.FOURNISSEURS:
+        raise HTTPException(400, "Fournisseur inconnu.")
+    try:
+        return modeles_disponibles(fournisseur)
+    except Exception as e:  # noqa: BLE001
+        err = F.traduire_erreur(e, nom_f(fournisseur))
+        raise HTTPException(err.code, err.message)
+
+
+@app.post("/api/reglages/tester")
+def tester_cle(fournisseur: str):
+    if DEMO:
+        return {"ok": True, "message": "Mode démo : aucune clé n'est utilisée."}
+    r = reglages()
+    if fournisseur not in F.FOURNISSEURS:
+        raise HTTPException(400, "Fournisseur inconnu.")
+    if not r["cles"].get(fournisseur):
+        raise HTTPException(400, f"Aucune clé {nom_f(fournisseur)} enregistrée.")
+    try:
+        F.creer(fournisseur, r["cles"][fournisseur]).tester()
+    except Exception as e:  # noqa: BLE001
+        err = F.traduire_erreur(e, nom_f(fournisseur))
+        raise HTTPException(err.code, err.message)
+    return {"ok": True, "message": f"La clé {nom_f(fournisseur)} fonctionne."}
+
+
+# ---- Scénarios -----------------------------------------------------------
+TYPES_IMAGE = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+
+def piece_depuis_fichier(f: UploadFile, data: bytes) -> F.Piece:
+    nom = (f.filename or "").lower()
+    ct = (f.content_type or "").lower()
+    if nom.endswith(".pdf") or ct == "application/pdf":
+        return F.Piece("pdf", donnees=data, media_type="application/pdf", nom=f.filename)
+    if ct in TYPES_IMAGE:
+        return F.Piece("image", donnees=data, media_type=ct, nom=f.filename)
+    if nom.endswith(".docx"):
+        import docx  # python-docx
+        d = docx.Document(io.BytesIO(data))
+        parties = [p.text for p in d.paragraphs if p.text.strip()]
+        for table in d.tables:
+            for row in table.rows:
+                parties.append(" | ".join(c.text.strip() for c in row.cells))
+        return F.Piece("texte", texte=f"Contenu du fichier Word {f.filename} :\n" + "\n".join(parties), nom=f.filename)
+    if nom.endswith((".txt", ".md")):
+        return F.Piece("texte", texte=data.decode("utf-8", errors="replace"), nom=f.filename)
+    raise HTTPException(400, f"Format non pris en charge : {f.filename}. Utilise PDF, Word (.docx), photo (JPG/PNG) ou texte.")
+
+
+@app.post("/api/scenarios")
+async def importer_scenario(fichiers: List[UploadFile] = File(...),
+                            x_etudiant: Optional[str] = Header(None)):
+    d = dossier(x_etudiant)
+    pieces = [piece_depuis_fichier(f, await f.read()) for f in fichiers]
+
+    sid = uuid.uuid4().hex[:12]
+    if DEMO:
+        scn, usd, f = dict(DEMO_SCENARIO), 0.0, "demo"
+    else:
+        ia = IA()
+        try:
+            scn, usd = ia.api.extraire(pieces, PROMPT_IMPORT, Scenario, ia.modeles["correction"], "medium")
+        except Exception as e:  # noqa: BLE001
+            raise ia.erreur(e)
+        f = ia.f
+
+    scn.update({"id": sid, "cree_le": time.time(), "fichiers": [x.filename for x in fichiers],
+                "cout_import_usd": usd, "fournisseur_import": f})
+    ecrire(d / "scenarios" / f"{sid}.json", scn)
+    return scn
+
+
+@app.get("/api/scenarios")
+def lister_scenarios(x_etudiant: Optional[str] = Header(None)):
+    d = dossier(x_etudiant)
+    scns = [lire(p) for p in (d / "scenarios").glob("*.json")]
+    return sorted(scns, key=lambda s: s["cree_le"], reverse=True)
+
+
+@app.delete("/api/scenarios/{sid}")
+def supprimer_scenario(sid: str, x_etudiant: Optional[str] = Header(None)):
+    p = dossier(x_etudiant) / "scenarios" / f"{ident_ok(sid)}.json"
+    if p.exists():
+        p.unlink()
+    return {"ok": True}
+
+
+# ---- Séances -------------------------------------------------------------
+class NouvelleSeance(BaseModel):
+    scenario_id: str
+
+
+class Tour(BaseModel):
+    texte: str
+
+
+class Fin(BaseModel):
+    conclusion: str = ""
+
+
+@app.post("/api/seances")
+def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
+    d = dossier(x_etudiant)
+    scn = lire(d / "scenarios" / f"{ident_ok(body.scenario_id)}.json")
+    r = reglages()
+    if not DEMO:
+        IA()  # vérifie dès maintenant qu'une clé et des modèles sont configurés
+    seance = {
+        "id": uuid.uuid4().hex[:12], "scenario_id": scn["id"], "titre": scn["titre"],
+        "debut": time.time(), "fin": None, "statut": "en_cours",
+        "messages": [], "transcription": [], "couts": [], "correction": None,
+        # L'IA et le modèle du patient restent les mêmes pendant toute la séance.
+        "fournisseur": r["fournisseur"], "modele_patient": r["modeles"][r["fournisseur"]]["patient"],
+    }
+    ecrire(d / "seances" / f"{seance['id']}.json", seance)
+    return {"id": seance["id"], "consigne": scn["consigne_etudiant"], "duree_minutes": scn["duree_minutes"],
+            "titre": scn["titre"], "identite": scn["patient_identite"],
+            "ia": f"{nom_f(seance['fournisseur'])} · {seance['modele_patient']}"}
+
+
+SEP = "\u001e"  # sépare le texte du patient des métadonnées en fin de flux
+
+
+@app.post("/api/seances/{seance_id}/tour")
+def tour(seance_id: str, body: Tour, x_etudiant: Optional[str] = Header(None)):
+    d = dossier(x_etudiant)
+    chemin = d / "seances" / f"{ident_ok(seance_id)}.json"
+    seance = lire(chemin)
+    if seance["statut"] != "en_cours":
+        raise HTTPException(400, "Séance terminée.")
+    scn = lire(d / "scenarios" / f"{seance['scenario_id']}.json")
+    texte = body.texte.strip()[:2000]
+    if not texte:
+        raise HTTPException(400, "Question vide.")
+    t = int(time.time() - seance["debut"])
+    ia = None if DEMO else IA(seance.get("fournisseur", "claude"))
+
+    def flux():
+        texte_patient, fin = "", F.FinPatient(usd=0.0)
+        try:
+            if DEMO:
+                texte_patient = demo_patient(scn, texte, len(seance["transcription"]))
+                for mot in texte_patient.split(" "):
+                    yield mot + " "
+                    time.sleep(0.04)
+                fin.contenu = texte_patient
+            else:
+                for morceau in ia.api.patient(PROMPT_PATIENT + fiche_patient(scn), seance["messages"], texte,
+                                              seance["modele_patient"], PATIENT_EFFORT):
+                    if isinstance(morceau, F.FinPatient):
+                        fin = morceau
+                    else:
+                        texte_patient += morceau
+                        yield morceau
+            if fin.refus:
+                yield "[Le patient ne répond pas à cette question : reformule-la.]"
+                seance["couts"].append({"type": "tour_refuse", "usd": fin.usd})
+                ecrire(chemin, seance)
+                yield SEP + json.dumps({"cout": somme(seance["couts"])})
+                return
+        except Exception as e:  # noqa: BLE001
+            yield SEP + json.dumps({"erreur": ia.erreur(e).detail if ia else str(e)})
+            return
+
+        seance["messages"] += [{"role": "user", "content": texte}, {"role": "assistant", "content": fin.contenu}]
+        seance["transcription"] += [
+            {"role": "etudiant", "texte": texte, "t": t},
+            {"role": "patient", "texte": texte_patient.strip(), "t": int(time.time() - seance["debut"])},
+        ]
+        seance["couts"].append({"type": "tour", "usd": fin.usd})
+        ecrire(chemin, seance)
+        yield SEP + json.dumps({"cout": somme(seance["couts"])})
+
+    return StreamingResponse(flux(), media_type="text/plain; charset=utf-8")
+
+
+@app.post("/api/seances/{seance_id}/terminer")
+def terminer(seance_id: str, body: Fin, x_etudiant: Optional[str] = Header(None)):
+    d = dossier(x_etudiant)
+    chemin = d / "seances" / f"{ident_ok(seance_id)}.json"
+    seance = lire(chemin)
+    if seance["correction"]:
+        return seance
+    scn = lire(d / "scenarios" / f"{seance['scenario_id']}.json")
+    fin = time.time()
+    duree = int(fin - seance["debut"])
+    conclusion = body.conclusion.strip()[:3000]
+
+    if DEMO:
+        corr = Correction(
+            note=7, note_max=12,
+            items=[ItemCorrige(critere=i["critere"], points_obtenus=i["points"] / 2, points_max=i["points"],
+                               justification="Exemple de justification (mode démo).") for i in scn["grille"]],
+            diagnostic_evoque_par_etudiant=conclusion or "aucun",
+            diagnostic_correct="coronar" in conclusion.lower() or "infarctus" in conclusion.lower(),
+            points_forts=["Bonne présentation (démo)"], points_a_ameliorer=["Rechercher les facteurs de risque (démo)"],
+            questions_oubliees=["Antécédents familiaux (démo)"], communication="Exemple (mode démo).",
+            notions_a_reviser=["Syndrome coronarien aigu : critères ECG (démo)"],
+            synthese="Ceci est une correction factice du mode démo.",
+        ).model_dump()
+        usd, f = 0.0, "demo"
+    else:
+        contenu = (
+            PROMPT_CORRECTION
+            + "\n\nSCÉNARIO :\n" + json.dumps({k: v for k, v in scn.items() if k not in ("id", "cree_le", "fichiers", "cout_import_usd", "fournisseur_import")},
+                                              ensure_ascii=False, indent=1)
+            + f"\n\nDURÉE DE LA SÉANCE : {duree // 60} min {duree % 60:02d} s (prévue : {scn['duree_minutes']} min)"
+            + "\n\nTRANSCRIPTION :\n" + transcription_txt(seance)
+            + "\n\nCONCLUSION ÉCRITE PAR L'ÉTUDIANT EN FIN DE SÉANCE :\n" + (conclusion or "(aucune)")
+        )
+        ia = IA()
+        try:
+            corr, usd = ia.api.extraire([], contenu, Correction, ia.modeles["correction"], CORRECTION_EFFORT)
+        except Exception as e:  # noqa: BLE001
+            raise ia.erreur(e)
+        f = ia.f
+
+    seance["fin"] = fin
+    seance["correction"] = corr
+    seance["correction_par"] = f
+    seance["conclusion"] = conclusion
+    seance["statut"] = "terminee"
+    seance["couts"].append({"type": "correction", "usd": usd})
+    ecrire(chemin, seance)
+    return seance
+
+
+@app.get("/api/seances/{seance_id}")
+def voir_seance(seance_id: str, x_etudiant: Optional[str] = Header(None)):
+    s = lire(dossier(x_etudiant) / "seances" / f"{ident_ok(seance_id)}.json")
+    s.pop("messages", None)
+    return s
+
+
+# ---- Carnet de révision --------------------------------------------------
+def seances_terminees(d: Path) -> list:
+    out = [lire(p) for p in (d / "seances").glob("*.json")]
+    return sorted([s for s in out if s["statut"] == "terminee"], key=lambda s: s["debut"])
+
+
+@app.get("/api/carnet")
+def carnet(x_etudiant: Optional[str] = Header(None)):
+    d = dossier(x_etudiant)
+    seances = seances_terminees(d)
+    scns = [lire(p) for p in (d / "scenarios").glob("*.json")]
+    toutes = [lire(p) for p in (d / "seances").glob("*.json")]
+    synth = lire(d / "synthese.json") if (d / "synthese.json").exists() else None
+    couts = ([c for s in toutes for c in s["couts"]]
+             + [{"usd": s.get("cout_import_usd", 0)} for s in scns]
+             + ([{"usd": synth.get("cout_usd")}] if synth else []))
+    return {
+        "seances": [{
+            "id": s["id"], "titre": s["titre"], "date": s["debut"],
+            "duree_s": int((s["fin"] or s["debut"]) - s["debut"]),
+            "note": s["correction"]["note"], "note_max": s["correction"]["note_max"],
+            "diagnostic_correct": s["correction"]["diagnostic_correct"],
+            "notions_a_reviser": s["correction"]["notions_a_reviser"],
+            "ia": nom_f(s["fournisseur"]) if s.get("fournisseur") in F.FOURNISSEURS else "",
+        } for s in reversed(seances)],
+        "cout": somme(couts),
+        "synthese": synth,
+    }
+
+
+@app.post("/api/carnet/synthese")
+def faire_synthese(x_etudiant: Optional[str] = Header(None)):
+    d = dossier(x_etudiant)
+    seances = seances_terminees(d)
+    if not seances:
+        raise HTTPException(400, "Fais au moins une séance avant de demander une synthèse.")
+    historique = [{
+        "date": time.strftime("%d/%m/%Y", time.localtime(s["debut"])), "station": s["titre"],
+        "note": f"{s['correction']['note']}/{s['correction']['note_max']}",
+        "diagnostic_correct": s["correction"]["diagnostic_correct"],
+        "points_a_ameliorer": s["correction"]["points_a_ameliorer"],
+        "questions_oubliees": s["correction"]["questions_oubliees"],
+        "notions_a_reviser": s["correction"]["notions_a_reviser"],
+    } for s in seances]
+    if DEMO:
+        texte, usd = "Synthèse factice (mode démo) : tu progresses, pense aux facteurs de risque.", 0.0
+    else:
+        ia = IA()
+        try:
+            texte, usd = ia.api.texte(PROMPT_CARNET + "\n\n" + json.dumps(historique, ensure_ascii=False, indent=1),
+                                      ia.modeles["correction"])
+        except Exception as e:  # noqa: BLE001
+            raise ia.erreur(e)
+    synth = {"texte": texte, "date": time.time(), "cout_usd": usd}
+    ecrire(d / "synthese.json", synth)
+    return synth
+
+
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")

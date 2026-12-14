@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mes Patients ECOS</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/apparence.js"></script>
+</head>
+<body>
+<header>
+  <div class="marque"><span class="logo" data-logo></span><h1>Mes Patients <span>ECOS</span></h1></div>
+  <nav>
+    <button data-vue="accueil">Scénarios</button>
+    <button data-vue="carnet">Mon carnet</button>
+    <button data-vue="reglages">Réglages</button>
+    <span id="qui"></span>
+  </nav>
+</header>
+<div id="bandeau-demo" class="bandeau" hidden>Mode démo : aucune IA n'est appelée, les réponses sont factices.</div>
+<div id="bandeau-cle" class="bandeau" hidden><span id="bandeau-cle-texte"></span> <a href="#" id="aller-reglages">Ouvrir les Réglages</a></div>
+
+<main>
+  <!-- Connexion -->
+  <section id="vue-login" class="vue">
+    <div class="carte etroite">
+      <div class="logo logo-accueil" data-logo></div>
+      <h2>Bienvenue dans Mes Patients ECOS</h2>
+      <p>Indique ton prénom (ou un pseudo) pour ouvrir ton carnet de révision.</p>
+      <form id="form-login">
+        <input id="login-nom" placeholder="Prénom" required maxlength="40" autocomplete="given-name">
+        <button class="principal">Entrer</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Accueil : scénarios -->
+  <section id="vue-accueil" class="vue" hidden>
+    <div class="carte">
+      <h2>Ajouter un scénario</h2>
+      <p class="aide">Fiche du comédien, consigne, grille : PDF, Word (.docx), photos (JPG/PNG) ou texte. Tu peux déposer plusieurs fichiers d'un coup (par exemple une photo par page).</p>
+      <form id="form-import">
+        <input type="file" id="fichiers" multiple accept=".pdf,.docx,.txt,.md,image/jpeg,image/png,image/webp" required>
+        <button class="principal" id="btn-import">Importer</button>
+      </form>
+      <p id="import-etat" class="etat"></p>
+    </div>
+    <div class="carte">
+      <h2>Mes scénarios</h2>
+      <ul id="liste-scenarios" class="liste"></ul>
+    </div>
+  </section>
+
+  <!-- Séance -->
+  <section id="vue-seance" class="vue" hidden>
+    <div class="carte">
+      <div class="ligne-titre">
+        <div><h2 id="seance-titre"></h2><div id="seance-ia" class="aide"></div></div>
+        <div id="chrono">8:00</div>
+      </div>
+      <details open>
+        <summary>Consigne</summary>
+        <p id="seance-consigne"></p>
+      </details>
+    </div>
+    <div class="carte">
+      <div id="fil" class="fil"></div>
+      <div id="interim" class="interim"></div>
+      <div class="commandes">
+        <button id="btn-micro" class="micro" title="Parler">🎤 Parler</button>
+        <form id="form-texte" class="form-texte">
+          <input id="texte" placeholder="…ou tape ta question" autocomplete="off">
+          <button>Envoyer</button>
+        </form>
+      </div>
+      <div class="options">
+        <label><input type="checkbox" id="opt-auto" checked> Micro automatique après chaque réponse</label>
+        <label><input type="checkbox" id="opt-voix" checked> Voix du patient</label>
+        <label>Voix : <select id="opt-voix-choix"></select></label>
+        <span id="cout-seance" class="cout"></span>
+      </div>
+      <p id="micro-aide" class="aide"></p>
+    </div>
+    <div class="carte">
+      <h3>Terminer la station</h3>
+      <textarea id="conclusion" rows="2" placeholder="Facultatif : ton diagnostic et ta conduite à tenir, si tu ne les as pas annoncés à l'oral"></textarea>
+      <button id="btn-terminer" class="principal">Terminer et recevoir la correction</button>
+      <p id="fin-etat" class="etat"></p>
+    </div>
+  </section>
+
+  <!-- Correction -->
+  <section id="vue-correction" class="vue" hidden>
+    <div class="carte">
+      <div class="ligne-titre">
+        <h2 id="corr-titre"></h2>
+        <div id="corr-note" class="note"></div>
+      </div>
+      <p id="corr-diag"></p>
+      <p id="corr-synthese" class="synthese"></p>
+    </div>
+    <div class="carte">
+      <h3>Grille</h3>
+      <table id="corr-grille"><thead><tr><th>Critère</th><th>Points</th><th>Justification</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div class="carte grille2">
+      <div><h3>Points forts</h3><ul id="corr-forts"></ul></div>
+      <div><h3>À améliorer</h3><ul id="corr-ameliorer"></ul></div>
+      <div><h3>Questions oubliées</h3><ul id="corr-oubliees"></ul></div>
+      <div><h3>Notions à réviser</h3><ul id="corr-notions"></ul></div>
+    </div>
+    <div class="carte">
+      <h3>Communication</h3>
+      <p id="corr-comm"></p>
+      <details><summary>Transcription de la séance</summary><div id="corr-transcription" class="fil"></div></details>
+      <p class="aide">Retour généré par IA pour l'entraînement : il ne remplace pas la grille officielle ni l'avis d'un enseignant.</p>
+    </div>
+  </section>
+
+  <!-- Carnet -->
+  <section id="vue-carnet" class="vue" hidden>
+    <div class="carte">
+      <div class="ligne-titre">
+        <h2>Mon carnet de révision</h2>
+        <span id="carnet-cout" class="cout"></span>
+      </div>
+      <div id="carnet-synthese" class="synthese"></div>
+      <button id="btn-synthese">Mettre à jour ma synthèse</button>
+      <p id="synthese-etat" class="etat"></p>
+    </div>
+    <div class="carte">
+      <h3>Séances</h3>
+      <table id="carnet-table"><thead><tr><th>Date</th><th>Station</th><th>Note</th><th>Diagnostic</th><th>À réviser</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+
+  <!-- Réglages -->
+  <section id="vue-reglages" class="vue" hidden>
+    <div class="carte">
+      <h2>Apparence</h2>
+      <p class="aide">Couleurs de l'application, mémorisées dans ce navigateur.</p>
+      <div id="choix-themes" class="choix-themes"></div>
+    </div>
+    <div class="carte">
+      <h2>IA utilisée</h2>
+      <p class="aide">Choisis l'IA qui jouera le patient et corrigera tes séances. Il faut une <strong>clé API</strong> de ce fournisseur :
+        un abonnement (claude.ai, ChatGPT Plus…) ne suffit pas, l'API est un service à part, payé à l'usage.</p>
+      <div id="choix-fournisseurs" class="choix-f"></div>
+    </div>
+    <div class="carte">
+      <h2 id="f-titre">Clé API</h2>
+      <p class="aide">Elle est enregistrée uniquement sur ce PC, dans le dossier de l'application. Ne la partage jamais : quiconque l'a peut consommer ton crédit.</p>
+      <p>Clé actuelle : <strong id="cle-actuelle">aucune</strong></p>
+      <form id="form-cle">
+        <input id="cle" type="password" placeholder="Colle ta clé ici" autocomplete="off" style="flex:1;min-width:0">
+        <button class="principal">Enregistrer</button>
+        <button type="button" id="btn-tester">Tester la clé</button>
+        <button type="button" id="btn-effacer-cle">Effacer</button>
+      </form>
+      <p id="cle-etat" class="etat"></p>
+      <details>
+        <summary>Comment obtenir une clé ?</summary>
+        <ol id="f-etapes"></ol>
+        <p><a id="f-console" target="_blank" rel="noopener">Ouvrir le site du fournisseur</a></p>
+      </details>
+      <p id="f-note" class="aide"></p>
+    </div>
+    <div class="carte">
+      <h2>Modèles</h2>
+      <form id="form-modeles" class="form-modeles">
+        <label>Patient (pendant la séance)<select id="modele-patient"></select></label>
+        <label>Lecture des fiches, correction et synthèse<select id="modele-correction"></select></label>
+        <div class="boutons">
+          <button class="principal">Enregistrer</button>
+          <button type="button" id="btn-actualiser">Actualiser la liste</button>
+        </div>
+      </form>
+      <p id="modeles-aide" class="aide"></p>
+      <p id="modeles-etat" class="etat"></p>
+    </div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

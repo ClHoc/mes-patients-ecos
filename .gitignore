@@ -1,0 +1,11 @@
+# Données personnelles : scénarios, historique et clés API (ne jamais publier)
+data/
+
+# Fichiers générés
+.venv/
+__pycache__/
+*.pyc
+dist/
+
+# Réglages locaux de l'outil de développement
+.claude/

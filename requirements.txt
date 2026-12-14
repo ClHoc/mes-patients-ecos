@@ -1,0 +1,7 @@
+anthropic>=2.20
+openai>=3.0
+fastapi
+uvicorn[standard]
+python-multipart
+python-docx
+pymupdf

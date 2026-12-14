@@ -1,0 +1,437 @@
+// Mes Patients ECOS : interface (voix du navigateur + appels au serveur)
+const $ = (s) => document.querySelector(s);
+const SEP = "\u001e";
+let etudiant = localStorage.getItem("ecos_etudiant") || "";
+let seance = null;          // séance en cours
+let seanceFinie = false;
+let enAttente = false;      // réponse du patient en cours
+let chronoTimer = null;
+
+// ---------------------------------------------------------------- utilitaires
+const hdr = () => ({ "X-Etudiant": encodeURIComponent(etudiant) });
+async function api(chemin, opts = {}) {
+  const r = await fetch(chemin, { ...opts, headers: { ...hdr(), ...(opts.headers || {}) } });
+  if (!r.ok) {
+    let msg = `Erreur ${r.status}`;
+    try { msg = (await r.json()).detail || msg; } catch (_) {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+const echap = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const avecCrochets = (s) => echap(s).replace(/\[([^\]]*)\]/g, '<span class="nv">[$1]</span>');
+const coutTxt = (c) => (c.incomplet && !c.usd ? "non calculé (voir le site du fournisseur)"
+  : dollars(c.usd) + (c.incomplet ? " + coûts non calculés d'autres fournisseurs" : ""));
+const dollars = (x) => (x || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: x < 0.1 ? 3 : 2 }) + " $";
+const dateFr = (t) => new Date(t * 1000).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+function etat(sel, msg, erreur = false) { const e = $(sel); e.textContent = msg; e.classList.toggle("erreur", erreur); }
+
+function montrer(vue) {
+  document.querySelectorAll(".vue").forEach((v) => (v.hidden = v.id !== "vue-" + vue));
+  document.querySelector("nav").style.visibility = vue === "login" ? "hidden" : "visible";
+  if (vue === "accueil") chargerScenarios();
+  if (vue === "carnet") chargerCarnet();
+  if (vue === "reglages") chargerReglages();
+}
+
+document.querySelectorAll("nav button").forEach((b) =>
+  b.addEventListener("click", () => {
+    if (seance && !seanceFinie && !confirm("Quitter la séance en cours ?")) return;
+    quitterSeance();
+    montrer(b.dataset.vue);
+  })
+);
+
+// ---------------------------------------------------------------- connexion
+function majQui() {
+  $("#qui").innerHTML = `${echap(etudiant)} · <a href="#" id="changer">changer</a>`;
+  $("#changer").onclick = (e) => { e.preventDefault(); etudiant = ""; localStorage.removeItem("ecos_etudiant"); montrer("login"); };
+}
+$("#form-login").addEventListener("submit", (e) => {
+  e.preventDefault();
+  etudiant = $("#login-nom").value.trim();
+  localStorage.setItem("ecos_etudiant", etudiant);
+  majQui();
+  montrer("accueil");
+});
+
+// ---------------------------------------------------------------- scénarios
+async function chargerScenarios() {
+  const ul = $("#liste-scenarios");
+  try {
+    const scns = await api("/api/scenarios");
+    ul.innerHTML = scns.length ? "" : '<li class="aide">Aucun scénario pour l\'instant : importe ta première fiche.</li>';
+    for (const s of scns) {
+      const li = document.createElement("li");
+      li.innerHTML = `<div><strong>${echap(s.titre)}</strong><div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}</div></div>
+        <div class="actions"><button class="principal">Lancer</button><button title="Supprimer">🗑</button></div>`;
+      const [lancer, suppr] = li.querySelectorAll("button");
+      lancer.onclick = () => lancerSeance(s.id);
+      suppr.onclick = async () => { if (confirm(`Supprimer « ${s.titre} » ?`)) { await api(`/api/scenarios/${s.id}`, { method: "DELETE" }); chargerScenarios(); } };
+      ul.appendChild(li);
+    }
+  } catch (err) { ul.innerHTML = `<li class="etat erreur">${echap(err.message)}</li>`; }
+}
+
+$("#form-import").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fichiers = $("#fichiers").files;
+  if (!fichiers.length) return;
+  const fd = new FormData();
+  for (const f of fichiers) fd.append("fichiers", f);
+  $("#btn-import").disabled = true;
+  etat("#import-etat", "Lecture du scénario par Claude… (10 à 60 secondes)");
+  try {
+    const s = await api("/api/scenarios", { method: "POST", body: fd });
+    etat("#import-etat", `Scénario importé : ${s.titre}`);
+    $("#fichiers").value = "";
+    chargerScenarios();
+  } catch (err) { etat("#import-etat", err.message, true); }
+  $("#btn-import").disabled = false;
+});
+
+// ---------------------------------------------------------------- voix du patient (synthèse vocale)
+let voixFr = [];
+let enParole = 0;
+function chargerVoix() {
+  voixFr = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("fr"));
+  const sel = $("#opt-voix-choix");
+  const avant = sel.value || localStorage.getItem("ecos_voix");
+  sel.innerHTML = voixFr.map((v) => `<option>${echap(v.name)}</option>`).join("") || "<option>(voix par défaut)</option>";
+  if (avant && voixFr.some((v) => v.name === avant)) sel.value = avant;
+}
+if ("speechSynthesis" in window) { chargerVoix(); speechSynthesis.onvoiceschanged = chargerVoix; }
+$("#opt-voix-choix").onchange = (e) => localStorage.setItem("ecos_voix", e.target.value);
+
+function dire(texte) {
+  const t = texte.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+  if (!t || !$("#opt-voix").checked || !("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(t);
+  u.lang = "fr-FR";
+  const v = voixFr.find((v) => v.name === $("#opt-voix-choix").value);
+  if (v) u.voice = v;
+  enParole++;
+  u.onend = u.onerror = () => { enParole = Math.max(0, enParole - 1); apresParole(); };
+  speechSynthesis.speak(u);
+}
+function apresParole() {
+  if (enParole === 0 && !enAttente && seance && !seanceFinie && $("#opt-auto").checked) demarrerEcoute();
+}
+
+// Découpe le texte en phrases complètes, sans couper à l'intérieur des [crochets].
+function finDePhrase(texte, depuis) {
+  let prof = 0, dernier = -1;
+  for (let i = depuis; i < texte.length; i++) {
+    const c = texte[i];
+    if (c === "[") prof++;
+    else if (c === "]") { prof = Math.max(0, prof - 1); if (prof === 0 && i + 1 < texte.length && /\s/.test(texte[i + 1])) dernier = i; }
+    else if (prof === 0 && /[.!?…]/.test(c) && i + 1 < texte.length && /\s/.test(texte[i + 1])) dernier = i;
+  }
+  return dernier;
+}
+
+// ---------------------------------------------------------------- écoute de l'étudiant (reconnaissance vocale)
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let reco = null, ecoute = false, texteFinal = "", silence = null;
+
+function majMicro() {
+  const b = $("#btn-micro");
+  b.classList.toggle("actif", ecoute);
+  b.textContent = ecoute ? "⏹ J'ai fini" : enAttente ? "… le patient répond" : "🎤 Parler";
+  b.disabled = enAttente;
+}
+function demarrerEcoute() {
+  if (!SR || ecoute || enAttente || enParole > 0 || seanceFinie) return;
+  reco = new SR();
+  reco.lang = "fr-FR";
+  reco.continuous = true;
+  reco.interimResults = true;
+  texteFinal = "";
+  reco.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) texteFinal += r[0].transcript + " ";
+      else interim += r[0].transcript;
+    }
+    $("#interim").textContent = texteFinal + interim;
+    clearTimeout(silence);
+    silence = setTimeout(() => reco && reco.stop(), 1800); // 1,8 s de silence = fin de la question
+  };
+  reco.onerror = (e) => {
+    if (e.error === "not-allowed") etat("#micro-aide", "Le navigateur bloque le micro : autorise-le (icône à gauche de l'adresse).", true);
+  };
+  reco.onend = () => {
+    clearTimeout(silence);
+    ecoute = false;
+    const t = texteFinal.trim();
+    texteFinal = "";
+    $("#interim").textContent = "";
+    majMicro();
+    if (t) envoyer(t);
+  };
+  reco.start();
+  ecoute = true;
+  majMicro();
+}
+function arreterEcoute(envoyerQuandMeme = true) {
+  if (!reco) return;
+  if (!envoyerQuandMeme) texteFinal = "";
+  try { reco.stop(); } catch (_) {}
+}
+$("#btn-micro").onclick = () => {
+  if (ecoute) return arreterEcoute(true);
+  if (enParole) speechSynthesis.cancel(), (enParole = 0);
+  demarrerEcoute();
+};
+if (!SR) {
+  $("#btn-micro").hidden = true;
+  $("#opt-auto").closest("label").hidden = true;
+  etat("#micro-aide", "La reconnaissance vocale n'est pas disponible dans ce navigateur : utilise Chrome ou Edge, ou tape tes questions.");
+}
+
+// ---------------------------------------------------------------- séance
+function bulle(role, texte) {
+  const d = document.createElement("div");
+  d.className = "bulle " + role;
+  d.innerHTML = avecCrochets(texte);
+  $("#fil").appendChild(d);
+  $("#fil").scrollTop = $("#fil").scrollHeight;
+  return d;
+}
+
+async function lancerSeance(scenarioId) {
+  try {
+    seance = await api("/api/seances", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scenario_id: scenarioId }) });
+  } catch (err) { alert(err.message); return majBandeauCle(); }
+  seanceFinie = false;
+  $("#seance-titre").textContent = seance.titre;
+  $("#seance-consigne").textContent = seance.consigne;
+  $("#seance-ia").textContent = "Patient joué par " + seance.ia;
+  $("#fil").innerHTML = "";
+  $("#conclusion").value = "";
+  $("#cout-seance").textContent = "";
+  etat("#fin-etat", "");
+  etat("#micro-aide", SR ? "Lis la consigne, puis clique sur « Parler » et commence la consultation. Une pause de 2 secondes envoie ta phrase." : $("#micro-aide").textContent);
+  montrer("seance");
+  // chrono
+  const fin = Date.now() + seance.duree_minutes * 60000;
+  clearInterval(chronoTimer);
+  const tic = () => {
+    const r = Math.round((fin - Date.now()) / 1000), a = Math.abs(r);
+    $("#chrono").textContent = (r < 0 ? "+" : "") + Math.floor(a / 60) + ":" + String(a % 60).padStart(2, "0");
+    $("#chrono").classList.toggle("alerte", r <= 60);
+  };
+  tic();
+  chronoTimer = setInterval(tic, 1000);
+  majMicro();
+}
+
+function quitterSeance() {
+  seanceFinie = true;
+  clearInterval(chronoTimer);
+  arreterEcoute(false);
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  enParole = 0;
+}
+
+async function envoyer(texte) {
+  if (enAttente || !seance || seanceFinie) return;
+  enAttente = true;
+  majMicro();
+  bulle("etudiant", texte);
+  const b = bulle("patient", "…");
+  let tout = "", dit = 0;
+  try {
+    const r = await fetch(`/api/seances/${seance.id}/tour`, {
+      method: "POST", headers: { ...hdr(), "Content-Type": "application/json" }, body: JSON.stringify({ texte }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `Erreur ${r.status}`);
+    const lecteur = r.body.getReader(), dec = new TextDecoder();
+    for (;;) {
+      const { done, value } = await lecteur.read();
+      if (done) break;
+      tout += dec.decode(value, { stream: true });
+      const visible = tout.split(SEP)[0];
+      b.innerHTML = avecCrochets(visible) || "…";
+      $("#fil").scrollTop = $("#fil").scrollHeight;
+      const fin = finDePhrase(visible, dit);
+      if (fin >= dit) { dire(visible.slice(dit, fin + 1)); dit = fin + 1; }
+    }
+    const [visible, meta] = tout.split(SEP);
+    dire(visible.slice(dit));
+    if (meta) {
+      const m = JSON.parse(meta);
+      if (m.erreur) throw new Error(m.erreur);
+      if (m.cout) $("#cout-seance").textContent = "Coût de la séance : " + coutTxt(m.cout);
+    }
+  } catch (err) {
+    b.remove();
+    etat("#micro-aide", err.message, true);
+  }
+  enAttente = false;
+  majMicro();
+  apresParole();
+}
+
+$("#form-texte").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const t = $("#texte").value.trim();
+  if (t) { arreterEcoute(false); envoyer(t); $("#texte").value = ""; }
+});
+
+$("#btn-terminer").onclick = async () => {
+  if (!seance) return;
+  if (!confirm("Terminer la station et lancer la correction ?")) return;
+  quitterSeance();
+  $("#btn-terminer").disabled = true;
+  etat("#fin-etat", "Correction en cours… (20 à 60 secondes)");
+  try {
+    const s = await api(`/api/seances/${seance.id}/terminer`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conclusion: $("#conclusion").value }),
+    });
+    afficherCorrection(s);
+  } catch (err) { etat("#fin-etat", err.message + " — tu peux réessayer.", true); seanceFinie = false; }
+  $("#btn-terminer").disabled = false;
+};
+
+// ---------------------------------------------------------------- correction
+function afficherCorrection(s) {
+  const c = s.correction;
+  seance = null;
+  $("#corr-titre").textContent = s.titre;
+  $("#corr-note").textContent = `${c.note} / ${c.note_max}`;
+  $("#corr-diag").innerHTML = `Diagnostic évoqué : <strong>${echap(c.diagnostic_evoque_par_etudiant)}</strong> <span class="${c.diagnostic_correct ? "ok" : "ko"}">${c.diagnostic_correct ? "✔ correct" : "✘ incorrect ou absent"}</span>`;
+  $("#corr-synthese").textContent = c.synthese;
+  $("#corr-grille tbody").innerHTML = c.items.map((i) =>
+    `<tr><td>${echap(i.critere)}</td><td class="${i.points_obtenus >= i.points_max ? "ok" : i.points_obtenus > 0 ? "" : "ko"}">${i.points_obtenus}/${i.points_max}</td><td>${echap(i.justification)}</td></tr>`).join("");
+  const liste = (sel, xs) => ($(sel).innerHTML = (xs || []).map((x) => `<li>${echap(x)}</li>`).join("") || "<li class='aide'>—</li>");
+  liste("#corr-forts", c.points_forts);
+  liste("#corr-ameliorer", c.points_a_ameliorer);
+  liste("#corr-oubliees", c.questions_oubliees);
+  liste("#corr-notions", c.notions_a_reviser);
+  $("#corr-comm").textContent = c.communication;
+  $("#corr-transcription").innerHTML = (s.transcription || []).map((t) =>
+    `<div class="bulle ${t.role}">${avecCrochets(t.texte)}</div>`).join("") || "<p class='aide'>Aucun échange.</p>";
+  montrer("correction");
+}
+
+// ---------------------------------------------------------------- carnet
+async function chargerCarnet() {
+  try {
+    const c = await api("/api/carnet");
+    $("#carnet-cout").textContent = "Coût IA cumulé : " + coutTxt(c.cout);
+    $("#carnet-synthese").textContent = c.synthese ? c.synthese.texte : "Pas encore de synthèse. Fais quelques séances puis clique sur le bouton.";
+    $("#carnet-table tbody").innerHTML = c.seances.map((s) =>
+      `<tr data-id="${s.id}" style="cursor:pointer"><td>${dateFr(s.date)}</td><td>${echap(s.titre)}</td><td>${s.note}/${s.note_max}</td>
+       <td class="${s.diagnostic_correct ? "ok" : "ko"}">${s.diagnostic_correct ? "✔" : "✘"}</td><td>${echap(s.notions_a_reviser.slice(0, 2).join(" ; "))}</td></tr>`).join("")
+      || "<tr><td colspan='5' class='aide'>Aucune séance terminée.</td></tr>";
+    document.querySelectorAll("#carnet-table tbody tr[data-id]").forEach((tr) =>
+      (tr.onclick = async () => afficherCorrection(await api(`/api/seances/${tr.dataset.id}`))));
+  } catch (err) { $("#carnet-synthese").textContent = err.message; }
+}
+$("#btn-synthese").onclick = async () => {
+  $("#btn-synthese").disabled = true;
+  etat("#synthese-etat", "Analyse de tes séances…");
+  try { await api("/api/carnet/synthese", { method: "POST" }); etat("#synthese-etat", ""); chargerCarnet(); }
+  catch (err) { etat("#synthese-etat", err.message, true); }
+  $("#btn-synthese").disabled = false;
+};
+
+// ---------------------------------------------------------------- réglages
+const JSONH = { "Content-Type": "application/json" };
+let regl = null;   // réglages renvoyés par le serveur
+const fActif = () => regl.fournisseurs.find((f) => f.id === regl.fournisseur);
+
+async function postReglages(corps) {
+  regl = await api("/api/reglages", { method: "POST", headers: JSONH, body: JSON.stringify({ fournisseur: regl.fournisseur, ...corps }) });
+  rendreReglages();
+  majBandeauCle();
+}
+async function chargerReglages() {
+  try { regl = await api("/api/reglages"); rendreReglages(); chargerListeModeles(); }
+  catch (err) { etat("#cle-etat", err.message, true); }
+}
+function rendreReglages() {
+  const f = fActif();
+  $("#choix-fournisseurs").innerHTML = regl.fournisseurs.map((x) =>
+    `<label class="f-option ${x.id === f.id ? "actif" : ""}"><input type="radio" name="fournisseur" value="${x.id}" ${x.id === f.id ? "checked" : ""}>
+      <span><strong>${echap(x.nom)}</strong><br><small>${x.cle_masquee ? "✔ clé enregistrée" : "pas de clé"}</small></span></label>`).join("");
+  document.querySelectorAll('input[name="fournisseur"]').forEach((r) => (r.onchange = async () => {
+    etat("#cle-etat", ""); etat("#modeles-etat", "");
+    await postReglages({ fournisseur: r.value, activer: true });
+    chargerListeModeles();
+  }));
+  $("#f-titre").textContent = "Clé API " + f.nom;
+  $("#cle-actuelle").textContent = f.cle_masquee || "aucune";
+  $("#f-etapes").innerHTML = f.etapes.map((e) => `<li>${echap(e)}</li>`).join("");
+  $("#f-console").href = f.console;
+  $("#f-console").textContent = "Ouvrir " + f.console.replace(/^https:\/\//, "");
+  $("#f-note").textContent = f.note;
+  $("#modeles-aide").textContent = f.cout_calcule
+    ? "Version économique conseillée : Haiku pour le patient (environ 1 à 2 centimes la séance) et Sonnet pour la correction (environ 7 centimes). Opus corrige plus finement mais coûte environ deux fois plus que Sonnet."
+    : "La liste vient directement du fournisseur. Pour le patient, prends un modèle rapide et économique (« mini », « small », « flash »…) ; pour la correction, un modèle plus solide. L'application ne calcule pas le coût pour ce fournisseur : suis ta consommation sur son site.";
+}
+async function chargerListeModeles() {
+  const f = fActif();
+  let liste = [];
+  try { liste = await api("/api/reglages/modeles?fournisseur=" + f.id); }
+  catch (err) { etat("#modeles-etat", err.message, true); }
+  for (const [sel, val] of [["#modele-patient", f.modele_patient], ["#modele-correction", f.modele_correction]]) {
+    const ids = liste.map((m) => m.id);
+    const options = liste.map((m) => `<option value="${echap(m.id)}">${echap(m.nom)}</option>`);
+    if (val && !ids.includes(val)) options.unshift(`<option value="${echap(val)}">${echap(val)}</option>`);
+    if (!options.length) options.push(`<option value="">(enregistre ta clé pour voir les modèles)</option>`);
+    $(sel).innerHTML = options.join("");
+    $(sel).value = val || "";
+    $(sel).disabled = !liste.length && !val;
+  }
+}
+async function majBandeauCle() {
+  try {
+    const cfg = await (await fetch("/api/config")).json();
+    $("#bandeau-demo").hidden = !cfg.demo;
+    const manque = !cfg.cle_configuree ? `Aucune clé ${cfg.nom_fournisseur} enregistrée.`
+      : !cfg.modeles_configures ? `Choisis les modèles ${cfg.nom_fournisseur}.` : "";
+    $("#bandeau-cle-texte").textContent = manque;
+    $("#bandeau-cle").hidden = cfg.demo || !manque;
+  } catch (_) {}
+}
+async function testerCle() {
+  etat("#cle-etat", "Vérification…");
+  try { etat("#cle-etat", "✔ " + (await api("/api/reglages/tester?fournisseur=" + regl.fournisseur, { method: "POST" })).message); }
+  catch (err) { etat("#cle-etat", err.message, true); }
+}
+$("#form-cle").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const cle = $("#cle").value.trim();
+  if (!cle) return etat("#cle-etat", "Colle d'abord ta clé.", true);
+  try {
+    await postReglages({ cle_api: cle });
+    $("#cle").value = "";
+    await testerCle();
+    chargerListeModeles();
+  } catch (err) { etat("#cle-etat", err.message, true); }
+});
+$("#btn-tester").onclick = testerCle;
+$("#btn-effacer-cle").onclick = async () => {
+  if (!confirm(`Effacer la clé ${fActif().nom} enregistrée sur ce PC ?`)) return;
+  await postReglages({ cle_api: "" });
+  etat("#cle-etat", "Clé effacée.");
+  chargerListeModeles();
+};
+$("#btn-actualiser").onclick = () => { etat("#modeles-etat", ""); chargerListeModeles(); };
+$("#form-modeles").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await postReglages({ modele_patient: $("#modele-patient").value, modele_correction: $("#modele-correction").value });
+    etat("#modeles-etat", "Modèles enregistrés (appliqués à partir de la prochaine séance).");
+  } catch (err) { etat("#modeles-etat", err.message, true); }
+});
+$("#aller-reglages").onclick = (e) => { e.preventDefault(); if (etudiant) montrer("reglages"); };
+
+// ---------------------------------------------------------------- démarrage
+(async () => {
+  await majBandeauCle();
+  if (etudiant) { majQui(); montrer("accueil"); } else montrer("login");
+})();
