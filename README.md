@@ -34,36 +34,138 @@ Rien d'autre à installer.
 
 Sur Mac, pour savoir quelle version prendre : menu  > À propos de ce Mac, ligne « Puce » (Apple) ou « Processeur » (Intel). Si le lien « puce Apple » ne marche pas, prends la version Mac Intel : elle fonctionne aussi.
 
-## 🚀 Installer
+## 👣 Ta première fois, pas à pas
 
-**Windows**
-1. Clic droit sur le zip > **Extraire tout**, puis range le dossier **Mes Patients ECOS** où tu veux.
-2. Double-clique sur **Mes Patients ECOS** (l'icône avec le logo). Si Windows affiche « Windows a protégé votre ordinateur », clique sur **Informations complémentaires** puis **Exécuter quand même**. C'est normal la première fois.
-3. Une fenêtre noire s'ouvre, puis ton navigateur. **Laisse la fenêtre noire ouverte** pendant que tu travailles. Un raccourci apparaît sur le Bureau pour les fois suivantes.
+Pas besoin de s'y connaître en informatique. Compte un quart d'heure, une seule fois. Ensuite, ça se lance en deux clics. 😊
 
-**Mac**
-1. Double-clique sur le zip, puis glisse **Mes Patients ECOS** dans **Applications**.
-2. Double-clique dessus. La première fois, macOS refuse : va dans **Réglages Système > Confidentialité et sécurité** et clique sur **Ouvrir quand même**.
-3. Ton navigateur s'ouvre.
+### Étape 1 : télécharger l'application
 
-Pour arrêter l'application, clique sur **Quitter** en haut de la page.
+1. Clique sur le lien de ton ordinateur dans le tableau juste au-dessus (**Windows** pour un PC).
+2. Un fichier se télécharge. Il se termine par `.zip` : c'est un « paquet » qui contient l'application. Tu le retrouves en général dans ton dossier **Téléchargements**.
 
-Utilise **Chrome ou Edge**. Firefox et Safari ne gèrent pas bien le micro.
+### Étape 2 : ouvrir le paquet
 
-## 🔑 Choisir ton IA
+**Sur Windows**
+1. Ouvre ton dossier **Téléchargements**.
+2. Fais un **clic droit** sur le fichier `MesPatientsECOS-Windows.zip`, puis choisis **Extraire tout**, puis **Extraire**.
+3. Un nouveau dossier **Mes Patients ECOS** apparaît. Tu peux le déplacer où tu veux, par exemple dans **Documents**.
 
-L'application a besoin d'une « clé API » : un code qui te donne accès à une IA. Tu la colles une fois dans l'onglet **Réglages**, et c'est tout.
+> ⚠️ Ne lance pas l'application directement depuis le fichier `.zip` : elle ne marcherait pas. Il faut bien « extraire » d'abord.
 
-**Pour utiliser l'application gratuitement, choisis Google (Gemini).**
-1. Connecte-toi avec ton compte Google sur [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys).
-2. Crée une clé et copie-la.
-3. Dans l'application : **Réglages**, choisis **Gemini**, colle la clé, **Enregistrer**.
+**Sur Mac**
+1. Double-clique sur le fichier `.zip` : l'application **Mes Patients ECOS** apparaît à côté.
+2. Glisse-la dans ton dossier **Applications**.
 
-**Réglages conseillés en mode gratuit avec Google :** modèle du patient « gemini-3.8-flash », modèle de correction « gemini-4-hydrogen ».
+### Étape 3 : lancer l'application
 
-L'offre gratuite de Google limite le nombre de questions par jour. Si un modèle est à court, l'application en essaie un autre toute seule.
+**Sur Windows**
+1. Ouvre le dossier **Mes Patients ECOS** et double-clique sur **Mes Patients ECOS** (l'icône avec le petit logo bleu).
+2. La première fois, Windows affiche souvent un message bleu : « Windows a protégé votre ordinateur ». C'est normal, l'application n'est simplement pas connue de Microsoft. Clique sur **Informations complémentaires**, puis sur **Exécuter quand même**.
+3. Une **fenêtre noire** s'ouvre, puis ton navigateur Internet s'ouvre tout seul sur l'application.
 
-**Les autres IA sont payantes**, quelques centimes par station :
+> 💡 La fenêtre noire, c'est le « moteur » de l'application. **Laisse-la ouverte** tant que tu travailles : si tu la fermes, l'application s'arrête. Tu peux la réduire.
+
+Un raccourci **Mes Patients ECOS** est créé sur ton Bureau. Les prochaines fois, double-clique simplement dessus.
+
+**Sur Mac**
+1. Double-clique sur **Mes Patients ECOS** dans **Applications**.
+2. La première fois, macOS refuse de l'ouvrir. C'est normal. Ouvre le menu  > **Réglages Système** > **Confidentialité et sécurité**, descends tout en bas et clique sur **Ouvrir quand même**.
+3. Ton navigateur s'ouvre sur l'application.
+
+**Quel navigateur ?** Utilise **Chrome** ou **Edge**. Si l'application s'ouvre dans Firefox ou Safari, copie l'adresse affichée en haut (elle ressemble à `http://127.0.0.1:8000`) et colle-la dans Chrome ou Edge.
+
+### Étape 4 : écrire ton prénom
+
+L'application te demande ton prénom (ou un pseudo). Écris-le et clique sur **Entrer**.
+
+Il sert seulement à ranger ton carnet sur ton ordinateur. Il n'est envoyé nulle part. Si vous êtes plusieurs sur le même ordinateur, chacun écrit son prénom et retrouve ses propres séances.
+
+### Étape 5 : obtenir ta clé gratuite chez Google
+
+Pour jouer le patient, l'application a besoin d'une IA. Pour s'en servir, il te faut une **clé** : un long code, un peu comme un mot de passe, qui dit à Google « c'est bien moi ». C'est gratuit, et on ne te demande pas de carte bancaire.
+
+1. Ouvre cette page : [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys).
+2. Connecte-toi avec ton **compte Google** (ton adresse Gmail). Si on te le demande, accepte les conditions d'utilisation.
+3. Clique sur le bouton pour **créer une clé** (« Create API key » ou « Créer une clé API »).
+4. Une clé s'affiche : une longue suite de lettres et de chiffres. Clique sur **Copier**.
+
+> 🤫 Ta clé est personnelle. Ne l'envoie à personne et ne la publie nulle part.
+
+### Étape 6 : coller ta clé dans l'application
+
+1. Reviens sur l'application et clique sur **Réglages**, en haut de la page.
+2. Dans la partie **IA utilisée**, clique sur **Gemini (Google)**.
+3. Dans la partie **Clé API**, clique dans la case « Colle ta clé ici », puis colle ta clé (touches **Ctrl + V**, ou **Cmd + V** sur Mac).
+4. Clique sur **Enregistrer**. L'application vérifie la clé et te dit si elle fonctionne.
+
+Si elle est refusée, c'est presque toujours qu'il manque un morceau : retourne sur la page de Google, recopie la clé en entier et recommence.
+
+### Étape 7 : choisir les deux modèles
+
+Un « modèle », c'est une version de l'IA. L'application en utilise deux : un pour jouer le patient, un pour corriger.
+
+Dans **Réglages**, partie **Modèles**, choisis :
+- **Patient (pendant la séance)** : `gemini-3.8-flash`
+- **Lecture des fiches, correction et synthèse** : `gemini-4-hydrogen`
+
+Puis clique sur **Enregistrer**. Si l'un des deux n'apparaît pas dans la liste, garde celui que l'application a présélectionné.
+
+### Étape 8 : vérifier ton micro
+
+1. Toujours dans **Réglages**, descends jusqu'à **Micro et son** et clique sur **Tester le micro**.
+2. Le navigateur demande s'il peut utiliser ton micro : clique sur **Autoriser**.
+3. Dis une phrase. Une barre bouge quand tu parles, puis ta phrase s'affiche à l'écran. Si c'est le cas, tout est prêt ! 🎉
+
+Si la barre ne bouge pas, choisis un autre micro dans la liste juste au-dessus, ou suis les indications « Autorisations du micro » sur la même page.
+
+### Étape 9 : ajouter ta première station
+
+1. Clique sur **Scénarios**, en haut de la page.
+2. Dans **Ajouter un scénario**, clique sur **Choisir des fichiers** et sélectionne la fiche de ta station : un PDF, un fichier Word, ou des photos des pages.
+3. Clique sur **Importer** et patiente environ une demi-minute : l'IA lit la fiche. Une barre te montre où elle en est.
+4. Ta station apparaît dans la liste **Mes scénarios**.
+
+### Étape 10 : faire ta première station
+
+1. À côté de ta station, clique sur **Lancer**.
+2. Lis la **consigne**, comme devant la porte le jour de l'examen. Le chrono démarre.
+3. **Parle au patient** normalement, comme à une vraie personne : « Bonjour, je suis l'interne, qu'est-ce qui vous amène ? ». Il te répond à voix haute. Ce que vous dites s'affiche aussi à l'écran.
+   Le micro est déjà ouvert : pas besoin d'appuyer sur un bouton. (Si tu vois un bouton **🎤 Parler**, clique dessus avant chaque question.)
+4. Tu peux aussi écrire ta question dans la case « …ou tape ta question », puis cliquer sur **Envoyer**.
+5. Quand tu as fini, clique sur **Terminer et recevoir la correction**.
+
+La toute première fois, une petite fenêtre te rappelle quatre choses à savoir : coche **J'ai compris** pour continuer.
+
+### Étape 11 : lire ta correction
+
+Au bout d'une demi-minute environ, l'application affiche :
+- ta **note**, détaillée ligne par ligne selon la grille ;
+- si tu as trouvé le **diagnostic** ;
+- les **questions que tu as oubliées** ;
+- les **notions à réviser**.
+
+Tout est gardé dans **Mon carnet**, que tu peux rouvrir quand tu veux.
+
+### Étape 12 : fermer l'application
+
+Clique sur **Quitter**, en haut de la page, puis ferme l'onglet. La fenêtre noire se ferme toute seule.
+
+**La prochaine fois**, double-clique sur le raccourci **Mes Patients ECOS** du Bureau : ta clé, tes stations et ton carnet sont déjà là. ✨
+
+### 🆘 Ça ne marche pas ?
+
+| Ce que tu vois | Ce qu'il faut faire |
+|---|---|
+| Un bandeau « Aucune clé… » en haut de la page | Reprends les étapes 5 et 6. |
+| « Clé refusée » | La clé est incomplète : recopie-la en entier depuis la page de Google. |
+| « Quota gratuit épuisé » | Tu as beaucoup travaillé aujourd'hui, bravo ! Google limite l'offre gratuite. L'application essaie un autre modèle toute seule ; sinon, reprends un peu plus tard. |
+| Le patient ne t'entend pas | Refais l'étape 8, et vérifie que tu es bien dans Chrome ou Edge. |
+| La page affiche « Ce site est inaccessible » | La fenêtre noire a été fermée : relance l'application depuis le raccourci du Bureau. |
+| Un bandeau demande de relancer l'application | Clique sur **Quitter**, puis relance-la. |
+
+## 🔑 Les autres IA (payantes)
+
+Si tu préfères une autre IA que Google, c'est possible. Elles sont payantes, quelques centimes par station :
 
 | IA | Où créer la clé |
 |---|---|
@@ -71,13 +173,15 @@ L'offre gratuite de Google limite le nombre de questions par jour. Si un modèle
 | ChatGPT (OpenAI) | platform.openai.com |
 | Mistral (France) | console.mistral.ai |
 
-Un abonnement (ChatGPT Plus, claude.ai…) ne suffit pas : la clé API est un compte à part. Ta clé reste sur ton ordinateur. Ne la partage jamais. 🤫
+Un abonnement (ChatGPT Plus, claude.ai…) ne suffit pas : la clé API est un compte à part. Dans **Réglages**, choisis l'IA, colle sa clé et clique sur **Enregistrer**, comme à l'étape 6.
 
-## 🩺 S'entraîner
+## 🩺 Aller plus loin
 
-1. **Ajoute une station** dans l'onglet **Scénarios** : dépose la fiche, l'IA la lit et la prépare. Tu peux déposer plusieurs fiches d'un coup. Tu as un recueil de stations en un seul PDF ? Choisis « un livre de plusieurs stations » : l'IA repère les stations et tu coches celles que tu veux.
-2. **Lance la station** : lis la consigne, puis parle au patient comme le jour de l'examen. Le chrono tourne.
-3. **Termine** : l'IA te donne ta note item par item, tes oublis et les notions à réviser.
+Une fois à l'aise, voici ce que l'application sait faire d'autre.
+
+**Importer plus vite**
+- **Plusieurs fiches d'un coup** : sélectionne-les toutes, chacune devient une station.
+- **Un recueil en un seul PDF** : choisis « un livre de plusieurs stations ». L'IA repère les stations et tu coches celles que tu veux.
 
 **Parler avec le patient**
 - **En direct** (avec Gemini) : le micro reste ouvert et le patient te répond en une seconde, comme dans une vraie consultation.
