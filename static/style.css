@@ -158,3 +158,9 @@ body, .carte, header, button, input, select, textarea { transition: background-c
 .form-voix select { color: var(--texte); max-width: 100%; min-width: 0; }
 .form-voix input[type=range] { accent-color: var(--accent); width: 160px; }
 .case { display: flex; gap: 8px; align-items: center; font-size: .9rem; color: var(--doux); }
+
+/* Barre de niveau du micro */
+.niveau { height: 8px; border-radius: 4px; background: var(--champ); border: 1px solid var(--bord); overflow: hidden; margin: 6px 0; max-width: 420px; }
+.niveau[hidden] { display: none; }
+.niveau i { display: block; height: 100%; width: 0; background: var(--doux); transition: width .06s linear; }
+.niveau.fort i { background: var(--ok); }

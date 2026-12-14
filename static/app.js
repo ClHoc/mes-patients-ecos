@@ -277,19 +277,40 @@ $("#form-import").addEventListener("submit", async (e) => {
 let voixFr = [];
 let enParole = 0;
 const vitesseVoix = () => Number(localStorage.getItem("ecos_voix_vitesse") || 1);
+// Voix par défaut : les voix « Natural » de Microsoft Edge (Denise, Henri), sinon une voix connue du bon sexe.
+const VOIX_PREFEREES = {
+  femme: ["denise", "vivienne", "eloise", "hortense", "julie", "amelie", "amélie", "audrey", "aurelie", "aurélie", "brigitte", "celeste", "coralie", "jacqueline", "josephine", "yvette", "sylvie", "marie", "virginie", "google français"],
+  homme: ["henri", "remy", "rémy", "paul", "claude", "jerome", "jérôme", "thomas", "antoine", "alain", "fabrice", "guillaume", "gerard", "gérard", "maurice", "yves", "jean", "nicolas", "daniel"],
+};
+let sexeSeance = "femme";  // personne qui parle dans la séance en cours
+function voixParDefaut(sexe) {
+  const nom = (v) => v.name.toLowerCase();
+  for (const p of VOIX_PREFEREES[sexe]) {
+    const v = voixFr.find((v) => nom(v).includes(p) && /natural|online/.test(nom(v))) || voixFr.find((v) => nom(v).includes(p));
+    if (v) return v.name;
+  }
+  return voixFr[0]?.name || "";
+}
+function voixDe(sexe) {
+  const choisie = localStorage.getItem("ecos_voix_" + sexe);
+  return choisie && voixFr.some((v) => v.name === choisie) ? choisie : voixParDefaut(sexe);
+}
 function chargerVoix() {
   voixFr = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("fr"));
   const options = voixFr.map((v) => `<option>${echap(v.name)}</option>`).join("") || "<option>(voix par défaut)</option>";
-  const choisie = localStorage.getItem("ecos_voix");
-  for (const sel of [$("#opt-voix-choix"), $("#reglage-voix")]) {
+  for (const [sel, sexe] of [[$("#reglage-voix-femme"), "femme"], [$("#reglage-voix-homme"), "homme"], [$("#opt-voix-choix"), sexeSeance]]) {
     sel.innerHTML = options;
-    if (choisie && voixFr.some((v) => v.name === choisie)) sel.value = choisie;
+    if (voixFr.length) sel.value = voixDe(sexe);
   }
 }
 if ("speechSynthesis" in window) { chargerVoix(); speechSynthesis.onvoiceschanged = chargerVoix; }
-// Choix de la voix : dans Réglages ou pendant la séance, les deux menus restent synchronisés.
-for (const sel of [$("#opt-voix-choix"), $("#reglage-voix")]) {
-  sel.onchange = (e) => { localStorage.setItem("ecos_voix", e.target.value); chargerVoix(); };
+$("#reglage-voix-femme").onchange = (e) => { localStorage.setItem("ecos_voix_femme", e.target.value); chargerVoix(); };
+$("#reglage-voix-homme").onchange = (e) => { localStorage.setItem("ecos_voix_homme", e.target.value); chargerVoix(); };
+// Changer la voix pendant la séance la retient pour ce sexe-là.
+$("#opt-voix-choix").onchange = (e) => { localStorage.setItem("ecos_voix_" + sexeSeance, e.target.value); chargerVoix(); };
+function voixPourSeance(sexe) {
+  sexeSeance = sexe === "homme" ? "homme" : "femme";
+  if ("speechSynthesis" in window) chargerVoix();
 }
 $("#reglage-vitesse").value = vitesseVoix();
 $("#vitesse-valeur").textContent = "×" + vitesseVoix().toFixed(2).replace(/0$/, "");
@@ -300,16 +321,20 @@ $("#reglage-vitesse").oninput = (e) => {
 $("#reglage-voix-active").checked = localStorage.getItem("ecos_voix_active") !== "0";
 $("#opt-voix").checked = $("#reglage-voix-active").checked;
 $("#reglage-voix-active").onchange = (e) => { localStorage.setItem("ecos_voix_active", e.target.checked ? "1" : "0"); $("#opt-voix").checked = e.target.checked; };
-$("#btn-ecouter").onclick = () => {
-  if (!("speechSynthesis" in window)) return alert("Ce navigateur ne sait pas lire à voix haute : utilise Chrome ou Edge.");
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance("Bonjour docteur. J'ai mal à la poitrine depuis ce matin, et ça m'inquiète un peu.");
-  u.lang = "fr-FR";
-  u.rate = vitesseVoix();
-  const v = voixFr.find((v) => v.name === $("#reglage-voix").value);
-  if (v) u.voice = v;
-  speechSynthesis.speak(u);
-};
+for (const btn of document.querySelectorAll(".btn-ecouter")) {
+  btn.onclick = () => {
+    if (!("speechSynthesis" in window)) return alert("Ce navigateur ne sait pas lire à voix haute : utilise Chrome ou Edge.");
+    speechSynthesis.cancel();
+    const femme = btn.dataset.sexe === "femme";
+    const u = new SpeechSynthesisUtterance(femme ? "Bonjour docteur. Je suis venue parce que j'ai mal au ventre depuis hier soir."
+      : "Bonjour docteur. J'ai mal à la poitrine depuis ce matin, et ça m'inquiète un peu.");
+    u.lang = "fr-FR";
+    u.rate = vitesseVoix();
+    const v = voixFr.find((v) => v.name === $(`#reglage-voix-${btn.dataset.sexe}`).value);
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  };
+}
 
 function dire(texte) {
   const t = texte.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
@@ -341,7 +366,69 @@ function finDePhrase(texte, depuis) {
 
 // ---------------------------------------------------------------- écoute de l'étudiant (reconnaissance vocale)
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let reco = null, ecoute = false, texteFinal = "", silence = null;
+let reco = null, ecoute = false, texteFinal = "", silence = null, arretNiveau = null;
+
+const MESSAGES_MICRO = {
+  "not-allowed": "Le navigateur bloque le micro : autorise-le (icône à gauche de l'adresse), puis réessaie.",
+  "service-not-allowed": "Le navigateur bloque la reconnaissance vocale : autorise le micro pour cette page, ou utilise Chrome ou Edge.",
+  "audio-capture": "Aucun micro trouvé : branche un micro ou un casque, puis choisis-le dans Réglages > Micro et son.",
+  "no-speech": "Je n'ai rien entendu : vérifie que la barre de niveau bouge quand tu parles (Réglages > Micro et son).",
+  "network": "La reconnaissance vocale a besoin d'Internet : vérifie ta connexion.",
+  "language-not-supported": "Le français n'est pas disponible pour la reconnaissance vocale dans ce navigateur : utilise Chrome ou Edge.",
+  "NotAllowedError": "Le navigateur bloque le micro : autorise-le (icône à gauche de l'adresse), puis réessaie.",
+  "NotFoundError": "Aucun micro trouvé : branche un micro ou un casque.",
+  "NotReadableError": "Le micro est déjà utilisé par un autre programme (Teams, Zoom…) : ferme-le puis réessaie.",
+};
+const messageMicro = (code) => MESSAGES_MICRO[code] || `Problème de micro (${code}).`;
+
+// Micro choisi dans Réglages ("" = micro par défaut de l'ordinateur).
+const microChoisi = () => localStorage.getItem("ecos_micro") || "";
+async function ouvrirMicro() {
+  const id = microChoisi();
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: id ? { deviceId: { exact: id } } : true });
+  } catch (e) {
+    if (id && (e.name === "OverconstrainedError" || e.name === "NotFoundError")) {  // micro débranché
+      localStorage.removeItem("ecos_micro");
+      return navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    throw e;
+  }
+}
+// Barre de niveau sonore. Renvoie une fonction qui arrête tout (barre, micro).
+function afficherNiveau(flux, zone) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const analyse = ctx.createAnalyser();
+  analyse.fftSize = 1024;
+  ctx.createMediaStreamSource(flux).connect(analyse);
+  const donnees = new Float32Array(analyse.fftSize);
+  let lisse = 0, image = 0;
+  zone.hidden = false;
+  const tic = () => {
+    analyse.getFloatTimeDomainData(donnees);
+    let somme = 0;
+    for (const x of donnees) somme += x * x;
+    const db = 20 * Math.log10(Math.sqrt(somme / donnees.length) || 1e-8);
+    const pc = Math.max(0, Math.min(100, ((db + 60) / 50) * 100));  // -60 dB = vide, -10 dB = plein
+    lisse = Math.max(pc, lisse * 0.85);
+    zone.querySelector("i").style.width = lisse + "%";
+    zone.classList.toggle("fort", lisse > 15);
+    image = requestAnimationFrame(tic);
+  };
+  tic();
+  return () => {
+    cancelAnimationFrame(image);
+    ctx.close();
+    flux.getTracks().forEach((t) => t.stop());
+    zone.hidden = true;
+  };
+}
+// Lance la reconnaissance sur le micro choisi quand le navigateur le permet (sinon : micro par défaut).
+function demarrerReco(r, flux) {
+  const piste = microChoisi() && flux ? flux.getAudioTracks()[0] : null;
+  if (piste) { try { return r.start(piste); } catch (_) {} }
+  r.start();
+}
 
 function majMicro() {
   const b = $("#btn-micro");
@@ -349,8 +436,15 @@ function majMicro() {
   b.textContent = ecoute ? "⏹ J'ai fini" : enAttente ? "… le patient répond" : "🎤 Parler";
   b.disabled = enAttente;
 }
-function demarrerEcoute() {
+async function demarrerEcoute() {
   if (!SR || ecoute || enAttente || enParole > 0 || seanceFinie) return;
+  ecoute = true;
+  reco = null;
+  majMicro();
+  let flux = null;
+  try { flux = await ouvrirMicro(); } catch (e) { etat("#micro-aide", messageMicro(e.name), true); }
+  if (!ecoute) { flux && flux.getTracks().forEach((t) => t.stop()); return; }
+  if (flux) arretNiveau = afficherNiveau(flux, $("#niveau-micro"));
   reco = new SR();
   reco.lang = "fr-FR";
   reco.continuous = true;
@@ -368,10 +462,11 @@ function demarrerEcoute() {
     silence = setTimeout(() => reco && reco.stop(), 1800); // 1,8 s de silence = fin de la question
   };
   reco.onerror = (e) => {
-    if (e.error === "not-allowed") etat("#micro-aide", "Le navigateur bloque le micro : autorise-le (icône à gauche de l'adresse).", true);
+    if (e.error !== "aborted") etat("#micro-aide", messageMicro(e.error), true);
   };
   reco.onend = () => {
     clearTimeout(silence);
+    if (arretNiveau) arretNiveau(), (arretNiveau = null);
     ecoute = false;
     const t = texteFinal.trim();
     texteFinal = "";
@@ -379,12 +474,12 @@ function demarrerEcoute() {
     majMicro();
     if (t) envoyer(t);
   };
-  reco.start();
-  ecoute = true;
-  majMicro();
+  etat("#micro-aide", "");
+  try { demarrerReco(reco, flux); }
+  catch (e) { reco.onend(); etat("#micro-aide", messageMicro(e.name || "inconnu"), true); }
 }
 function arreterEcoute(envoyerQuandMeme = true) {
-  if (!reco) return;
+  if (!reco) { ecoute = false; return majMicro(); }
   if (!envoyerQuandMeme) texteFinal = "";
   try { reco.stop(); } catch (_) {}
 }
@@ -416,6 +511,7 @@ async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
     seance = await api("/api/seances", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
   } catch (err) { alert(err.message); return majBandeauCle(); }
   seanceFinie = false;
+  voixPourSeance(seance.voix);
   $("#seance-titre").textContent = seance.hasard ? "🎲 Station tirée au sort" : seance.titre;
   $("#seance-consigne").textContent = seance.consigne;
   $("#seance-ia").textContent = "Patient joué par " + seance.ia;
@@ -676,3 +772,57 @@ $("#aller-reglages").onclick = (e) => { e.preventDefault(); if (etudiant) montre
     if (page.trim() !== (c.version || "")) $("#bandeau-maj").hidden = false;
   } catch (_) {}
 })();
+
+// ---------------------------------------------------------------- Réglages > Micro et son
+async function listerMicros() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  const micros = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
+  const sel = $("#reglage-micro");
+  sel.innerHTML = `<option value="">Micro par défaut de l'ordinateur</option>` +
+    micros.map((d, i) => `<option value="${echap(d.deviceId)}">${echap(d.label || "Micro " + (i + 1))}</option>`).join("");
+  sel.value = micros.some((d) => d.deviceId === microChoisi()) ? microChoisi() : "";
+}
+$("#reglage-micro").onchange = (e) => { localStorage.setItem("ecos_micro", e.target.value); arreterTestMicro(); };
+navigator.mediaDevices?.addEventListener?.("devicechange", listerMicros);
+document.querySelector('nav button[data-vue="reglages"]').addEventListener("click", listerMicros);
+
+let testMicro = null;  // { arret, reco, minuteur }
+function arreterTestMicro() {
+  if (!testMicro) return;
+  const t = testMicro;
+  testMicro = null;
+  clearTimeout(t.minuteur);
+  try { t.reco && t.reco.stop(); } catch (_) {}
+  t.arret();
+  $("#btn-test-micro").textContent = "🎤 Tester le micro";
+}
+$("#btn-test-micro").onclick = async () => {
+  if (testMicro) return arreterTestMicro();
+  let flux;
+  try { flux = await ouvrirMicro(); }
+  catch (e) { return etat("#test-micro-etat", messageMicro(e.name), true); }
+  listerMicros();  // les noms des micros ne sont visibles qu'une fois le micro autorisé
+  testMicro = { arret: afficherNiveau(flux, $("#niveau-test")), reco: null };
+  $("#btn-test-micro").textContent = "⏹ Arrêter le test";
+  if (!SR) return etat("#test-micro-etat", "La barre montre que le micro marche, mais ce navigateur ne sait pas transformer la voix en texte : utilise Chrome ou Edge.", true);
+  etat("#test-micro-etat", "Dis une phrase, par exemple « Bonjour, je suis l'interne de garde ». La barre doit bouger quand tu parles.");
+  const r = new SR();
+  r.lang = "fr-FR";
+  r.interimResults = true;
+  r.continuous = true;
+  let entendu = "", erreur = "";
+  r.onresult = (e) => {
+    entendu = [...e.results].map((x) => x[0].transcript).join(" ");
+    etat("#test-micro-etat", `J'entends : « ${entendu} »`);
+  };
+  r.onerror = (e) => { if (e.error !== "aborted") erreur = e.error; };
+  r.onend = () => {
+    if (testMicro && testMicro.reco === r) arreterTestMicro();
+    if (erreur) etat("#test-micro-etat", messageMicro(erreur), true);
+    else if (entendu) etat("#test-micro-etat", `✔ Le micro marche. J'ai compris : « ${entendu} »`);
+    else etat("#test-micro-etat", "Je n'ai rien compris. Si la barre bougeait, vérifie ta connexion Internet ; sinon choisis un autre micro.", true);
+  };
+  testMicro.reco = r;
+  testMicro.minuteur = setTimeout(() => { try { r.stop(); } catch (_) {} }, 10000);
+  try { demarrerReco(r, flux); } catch (e) { r.onend(); }
+};

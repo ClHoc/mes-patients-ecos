@@ -102,6 +102,7 @@
     <div class="carte">
       <div id="fil" class="fil"></div>
       <div id="interim" class="interim"></div>
+      <div id="niveau-micro" class="niveau" hidden title="Niveau du micro : la barre bouge quand tu parles"><i></i></div>
       <div class="commandes">
         <button id="btn-micro" class="micro" title="Parler">🎤 Parler</button>
         <form id="form-texte" class="form-texte">
@@ -233,13 +234,30 @@
     </div>
     <div class="carte">
       <h2>Voix du patient</h2>
-      <p class="aide">Voix utilisée pour lire les réponses du patient. Ce sont les voix françaises installées sur cet ordinateur : la liste dépend de ton système et de ton navigateur (Edge en propose souvent davantage).</p>
+      <p class="aide">La voix change toute seule selon que la personne qui parle est une femme ou un homme. Ce sont les voix françaises de cet ordinateur : la liste dépend de ton système et de ton navigateur. Les voix « Natural » (Denise, Henri…) sont les plus réalistes et sont proposées par Microsoft Edge.</p>
       <div class="form-voix">
-        <label>Voix <select id="reglage-voix"></select></label>
+        <label>Voix femme <select id="reglage-voix-femme"></select></label>
+        <button type="button" class="btn-ecouter" data-sexe="femme">▶ Écouter</button>
+      </div>
+      <div class="form-voix">
+        <label>Voix homme <select id="reglage-voix-homme"></select></label>
+        <button type="button" class="btn-ecouter" data-sexe="homme">▶ Écouter</button>
+      </div>
+      <div class="form-voix">
         <label>Vitesse <span id="vitesse-valeur"></span><input type="range" id="reglage-vitesse" min="0.7" max="1.4" step="0.05"></label>
-        <button type="button" id="btn-ecouter">▶ Écouter</button>
       </div>
       <label class="case"><input type="checkbox" id="reglage-voix-active"> Lire les réponses à voix haute (par défaut)</label>
+    </div>
+    <div class="carte">
+      <h2>Micro et son</h2>
+      <div class="form-voix">
+        <label>Entrée (micro) <select id="reglage-micro"><option value="">Micro par défaut de l'ordinateur</option></select></label>
+        <button type="button" id="btn-test-micro">🎤 Tester le micro</button>
+      </div>
+      <div id="niveau-test" class="niveau" hidden><i></i></div>
+      <p id="test-micro-etat" class="etat"></p>
+      <p class="aide"><strong>Sortie (haut-parleurs ou casque)</strong> : la voix du patient sort par la sortie son choisie dans l'ordinateur ; le navigateur ne permet pas de la changer ici. Pour utiliser ton casque, choisis-le dans Windows (icône haut-parleur en bas à droite de l'écran) ou sur Mac (Réglages Système &gt; Son), puis clique sur ▶ Écouter ci-dessus.</p>
+      <p class="aide">La reconnaissance vocale fonctionne dans Chrome et Edge (pas dans Firefox) et a besoin d'Internet.</p>
     </div>
     <div class="carte">
       <h2>Mes données</h2>

@@ -183,6 +183,7 @@ class Scenario(BaseModel):
     consigne_etudiant: str
     duree_minutes: int
     patient_identite: str
+    voix_patient: str  # « femme » ou « homme » : la personne qui parle à l'étudiant
     motif_consultation: str
     discours_spontane: str
     infos_sur_demande: List[InfoSurDemande]
@@ -222,6 +223,7 @@ class Correction(BaseModel):
 PROMPT_IMPORT = """Voici un scénario d'ECOS (examen clinique objectif structuré) déposé par un étudiant en médecine : fiche du patient standardisé, consigne et/ou grille d'évaluation, éventuellement en plusieurs pages ou photos.
 
 Remplis la fiche structurée à partir de ce document :
+- voix_patient : « femme » ou « homme » : le sexe de la personne qui parle à l'étudiant (le patient, ou le parent ou l'accompagnant quand le patient est un enfant ou ne peut pas parler). Si le document ne le dit pas, choisis le plus vraisemblable.
 - consigne_etudiant : la consigne lue par l'étudiant avant d'entrer (contexte, tâche demandée).
 - discours_spontane : ce que le patient dit de lui-même en début de consultation.
 - infos_sur_demande : chaque information que le patient ne donne que si on lui pose la question (thème court + réponse telle que le patient la formulerait).
@@ -304,6 +306,7 @@ DEMO_SCENARIO = {
     "consigne_etudiant": "Vous êtes interne aux urgences. M. Bernard, 58 ans, consulte pour une douleur dans la poitrine. Menez l'interrogatoire, annoncez votre hypothèse diagnostique principale et la prise en charge immédiate. Durée : 8 minutes.",
     "duree_minutes": 8,
     "patient_identite": "Jean Bernard, 58 ans, chauffeur routier, marié",
+    "voix_patient": "homme",
     "motif_consultation": "Douleur dans la poitrine depuis ce matin",
     "discours_spontane": "Bonjour docteur. J'ai mal à la poitrine depuis ce matin, ça m'inquiète un peu.",
     "infos_sur_demande": [
@@ -735,7 +738,22 @@ def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
     ecrire(d / "seances" / f"{seance['id']}.json", seance)
     return {"id": seance["id"], "consigne": scn["consigne_etudiant"], "duree_minutes": scn["duree_minutes"],
             "titre": scn["titre"], "identite": scn["patient_identite"], "hasard": body.hasard,
+            "voix": voix_du_patient(scn),
             "ia": f"{nom_f(seance['fournisseur'])} · {seance['modele_patient']}"}
+
+
+def voix_du_patient(scn: dict) -> str:
+    """« femme » ou « homme ». Les scénarios importés avant la 1.6 n'ont pas voix_patient : on devine
+    d'après la fiche (« Mme », « mère »…) ; à défaut, « femme »."""
+    v = str(scn.get("voix_patient", "")).strip().lower()
+    if v.startswith(("f", "w")):
+        return "femme"
+    if v.startswith(("h", "m")):
+        return "homme"
+    texte = " ".join(str(scn.get(k, "")) for k in ("patient_identite", "consigne_etudiant", "discours_spontane", "titre")).lower()
+    f = len(re.findall(r"\b(mme|madame|mademoiselle|femme|fille|mère|maman|patiente|enceinte|grossesse|épouse)\b", texte))
+    h = len(re.findall(r"\b(monsieur|homme|garçon|père|papa|époux|mr)\b|\bm\.\s", texte))
+    return "homme" if h > f else "femme"
 
 
 SEP = "\u001e"  # sépare le texte du patient des métadonnées en fin de flux
