@@ -101,11 +101,13 @@ Toutes tes séances, avec des filtres (dossier, période, note, diagnostic), ta 
 
 ## ✍️ Auteur
 
-Mes Patients ECOS est un projet de **Clément Hocquet**.
+Mes Patients ECOS est un projet collaboratif. 🤝
 
-Une idée, un bug, un merci ? Écris-moi : [clement.hocquet.pro@gmail.com](mailto:clement.hocquet.pro@gmail.com) 📬
+Une idée, un bug ? Écris-moi : [clement.hocquet.pro@gmail.com](mailto:clement.hocquet.pro@gmail.com) 📬
 
 Tes retours aident à améliorer l'application pour tout le monde. 🙌
+
+Clément Hocquet
 
 ## 🛠️ Pour les développeurs
 
