@@ -176,6 +176,7 @@ function importerAvecAvancement(fd, suivre) {
         if (!l) continue;
         const ev = JSON.parse(l);
         if (ev.scenario) resultat = ev.scenario;
+        else if (ev.id && ev.titre) resultat = ev;  // ancien serveur (avant la 1.2) : le scénario tel quel
         else if (ev.erreur) return ko(new Error(ev.erreur));
         else suivre(ev);
       }
@@ -191,8 +192,13 @@ function importerAvecAvancement(fd, suivre) {
         try { msg = JSON.parse(xhr.responseText).detail || msg; } catch (_) {}
         return ko(new Error(msg));
       }
-      try { lignes(); } catch (err) { return ko(err); }
-      resultat ? ok(resultat) : ko(new Error("Import interrompu : réessaie."));
+      try {
+        lignes();
+        // dernière ligne sans saut de ligne final (ancien serveur, ou réponse coupée)
+        if (!resultat && xhr.responseText.length > lu) { const reste = xhr.responseText.slice(lu).trim();
+          if (reste) { const ev = JSON.parse(reste); if (ev.erreur) return ko(new Error(ev.erreur)); resultat = ev.scenario || (ev.id && ev.titre ? ev : null); } }
+      } catch (err) { return ko(err); }
+      resultat ? ok(resultat) : ko(new Error("Import interrompu avant la fin : regarde si le scénario apparaît dans ta liste, sinon réessaie."));
     };
     xhr.send(fd);
   });
@@ -611,4 +617,14 @@ $("#aller-reglages").onclick = (e) => { e.preventDefault(); if (etudiant) montre
 (async () => {
   await majBandeauCle();
   if (etudiant) { majQui(); montrer("accueil"); } else montrer("login");
+})();
+
+// ---------------------------------------------------------------- serveur à jour ?
+// La page (fichiers sur le disque) et le serveur (lancé plus tôt) peuvent ne pas avoir la même version
+// si l'application a été mise à jour sans être relancée.
+(async () => {
+  try {
+    const [page, c] = await Promise.all([fetch("/static/version.txt", { cache: "no-store" }).then((r) => r.text()), fetch("/api/config").then((r) => r.json())]);
+    if (page.trim() !== (c.version || "")) $("#bandeau-maj").hidden = false;
+  } catch (_) {}
 })();

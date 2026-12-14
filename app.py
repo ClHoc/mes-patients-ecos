@@ -36,7 +36,6 @@ PATIENT_EFFORT = os.environ.get("ECOS_PATIENT_EFFORT", "low")
 CORRECTION_EFFORT = os.environ.get("ECOS_CORRECTION_EFFORT", "high")
 DEMO = os.environ.get("ECOS_DEMO") == "1"
 
-VERSION = "1.3"
 NOM_APPLI = "Mes Patients ECOS"
 
 
@@ -52,6 +51,9 @@ def dossier_donnees_par_defaut() -> Path:
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))  # code et pages (static/)
 DATA = Path(os.environ.get("ECOS_DATA") or dossier_donnees_par_defaut())
+# Numéro de version : une seule source, static/version.txt. La page le relit sur le disque et le compare
+# à celui du serveur qui tourne, pour repérer un serveur lancé avant une mise à jour.
+VERSION = (ROOT / "static" / "version.txt").read_text(encoding="utf-8").strip()
 DATA.mkdir(parents=True, exist_ok=True)
 FICHIER_REGLAGES = DATA / "reglages.json"
 

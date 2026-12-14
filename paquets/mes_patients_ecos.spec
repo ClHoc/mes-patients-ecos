@@ -9,7 +9,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 RACINE = os.path.abspath(os.path.join(SPECPATH, ".."))
 NOM = "Mes Patients ECOS"
 MAC = sys.platform == "darwin"
-VERSION = os.environ.get("ECOS_VERSION", "1.3").lstrip("v")
+VERSION = os.environ.get("ECOS_VERSION") or open(os.path.join(RACINE, "static", "version.txt")).read()
+VERSION = VERSION.strip().lstrip("v")
 
 a = Analysis(
     [os.path.join(RACINE, "lancer.py")],
