@@ -146,6 +146,52 @@ $("#form-hasard").addEventListener("submit", (e) => {
   lancerSeance(null, v === "*" ? null : v);
 });
 
+// Import avec avancement : envoi des fichiers (pourcentage réel), lecture fichier par fichier,
+// puis analyse par l'IA (durée inconnue : la barre avance doucement en fonction du temps écoulé).
+function importerAvecAvancement(fd, suivre) {
+  return new Promise((ok, ko) => {
+    const xhr = new XMLHttpRequest();
+    let lu = 0, resultat = null;
+    const lignes = () => {
+      const t = xhr.responseText;
+      let fin;
+      while ((fin = t.indexOf("\n", lu)) >= 0) {
+        const l = t.slice(lu, fin).trim();
+        lu = fin + 1;
+        if (!l) continue;
+        const ev = JSON.parse(l);
+        if (ev.scenario) resultat = ev.scenario;
+        else if (ev.erreur) return ko(new Error(ev.erreur));
+        else suivre(ev);
+      }
+    };
+    xhr.open("POST", "/api/scenarios");
+    xhr.setRequestHeader("X-Etudiant", encodeURIComponent(etudiant));
+    xhr.upload.onprogress = (e) => e.lengthComputable && suivre({ etape: "envoi", fait: e.loaded, total: e.total });
+    xhr.onprogress = () => { if (xhr.status === 200) lignes(); };
+    xhr.onerror = () => ko(new Error("Connexion à l'application perdue. Est-elle toujours lancée ?"));
+    xhr.onload = () => {
+      if (xhr.status !== 200) {
+        let msg = `Erreur ${xhr.status}`;
+        try { msg = JSON.parse(xhr.responseText).detail || msg; } catch (_) {}
+        return ko(new Error(msg));
+      }
+      try { lignes(); } catch (err) { return ko(err); }
+      resultat ? ok(resultat) : ko(new Error("Import interrompu : réessaie."));
+    };
+    xhr.send(fd);
+  });
+}
+
+function progression(pc, texte) {
+  const z = $("#import-progression");
+  z.hidden = false;
+  z.querySelector("i").style.width = pc + "%";
+  z.querySelector(".barre").setAttribute("aria-valuenow", Math.round(pc));
+  z.querySelector(".pourcent").textContent = Math.round(pc) + " %";
+  etat("#import-etat", texte);
+}
+
 $("#form-import").addEventListener("submit", async (e) => {
   e.preventDefault();
   const fichiers = $("#fichiers").files;
@@ -154,13 +200,37 @@ $("#form-import").addEventListener("submit", async (e) => {
   for (const f of fichiers) fd.append("fichiers", f);
   fd.append("dossier_cible", $("#import-dossier").value);
   $("#btn-import").disabled = true;
-  etat("#import-etat", "Lecture du scénario par Claude… (10 à 60 secondes)");
+  let minuteur = null;
+  const n = fichiers.length, pluriel = n > 1 ? "s" : "";
+  progression(0, `Envoi de ${n} fichier${pluriel}…`);
   try {
-    const s = await api("/api/scenarios", { method: "POST", body: fd });
-    etat("#import-etat", `Scénario importé : ${s.titre}`);
+    const s = await importerAvecAvancement(fd, (ev) => {
+      if (ev.etape === "envoi") {
+        progression(30 * ev.fait / ev.total, `Envoi de ${n} fichier${pluriel}…`);
+      } else if (ev.etape === "lecture") {
+        progression(30 + 20 * ev.fait / ev.total, `Lecture des fichiers : ${ev.fait} / ${ev.total} (${ev.fichier})`);
+      } else if (ev.etape === "analyse") {
+        const debut = Date.now();
+        const tic = () => {
+          const sec = Math.round((Date.now() - debut) / 1000);
+          // 50 % → 95 % : avance vite au début puis ralentit (on ne connaît pas la durée exacte)
+          progression(50 + 45 * (1 - Math.exp(-sec / 25)),
+            `Analyse du scénario par ${ev.ia}… ${sec} s (en général 10 à 60 secondes${n > 3 ? ", un peu plus avec beaucoup de pages" : ""})`);
+        };
+        tic();
+        minuteur = setInterval(tic, 1000);
+      }
+    });
+    clearInterval(minuteur);
+    progression(100, `Scénario importé : ${s.titre}`);
     $("#fichiers").value = "";
     chargerScenarios();
-  } catch (err) { etat("#import-etat", err.message, true); }
+    setTimeout(() => ($("#import-progression").hidden = true), 4000);
+  } catch (err) {
+    clearInterval(minuteur);
+    $("#import-progression").hidden = true;
+    etat("#import-etat", err.message, true);
+  }
   $("#btn-import").disabled = false;
 });
 

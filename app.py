@@ -36,7 +36,7 @@ PATIENT_EFFORT = os.environ.get("ECOS_PATIENT_EFFORT", "low")
 CORRECTION_EFFORT = os.environ.get("ECOS_CORRECTION_EFFORT", "high")
 DEMO = os.environ.get("ECOS_DEMO") == "1"
 
-VERSION = "1.1"
+VERSION = "1.2"
 NOM_APPLI = "Mes Patients ECOS"
 
 
@@ -587,27 +587,43 @@ def deplacer_scenario(sid: str, body: Deplacement, x_etudiant: Optional[str] = H
 @app.post("/api/scenarios")
 async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cible: str = Form(""),
                             x_etudiant: Optional[str] = Header(None)):
+    """Importe un scénario. Répond ligne par ligne (JSON) pour que la page affiche l'avancement :
+    {"etape": "lecture", "fait": 1, "total": 3, "fichier": "…"}, puis {"etape": "analyse", "ia": "Gemini (Google)"},
+    puis {"scenario": {…}} ou {"erreur": "…"}."""
     d = dossier(x_etudiant)
     cible = nom_dossier(dossier_cible)
-    pieces = [piece_depuis_fichier(f, await f.read()) for f in fichiers]
+    ia = None if DEMO else IA()  # erreur immédiate (400) s'il manque la clé ou les modèles
+    contenus = [(f, await f.read()) for f in fichiers]
+    ligne = lambda obj: json.dumps(obj, ensure_ascii=False) + "\n"  # noqa: E731
 
-    sid = uuid.uuid4().hex[:12]
-    if DEMO:
-        scn, usd, f = dict(DEMO_SCENARIO), 0.0, "demo"
-    else:
-        ia = IA()
+    def flux():
         try:
-            scn, usd = ia.api.extraire(pieces, PROMPT_IMPORT, Scenario, ia.modeles["correction"], "medium")
+            pieces = []
+            for i, (f, data) in enumerate(contenus, 1):
+                pieces.append(piece_depuis_fichier(f, data))
+                yield ligne({"etape": "lecture", "fait": i, "total": len(contenus), "fichier": f.filename})
+            yield ligne({"etape": "analyse", "ia": "Démo" if DEMO else nom_f(ia.f)})
+            if DEMO:
+                time.sleep(2)
+                scn, usd, fourn = dict(DEMO_SCENARIO), 0.0, "demo"
+            else:
+                try:
+                    scn, usd = ia.api.extraire(pieces, PROMPT_IMPORT, Scenario, ia.modeles["correction"], "medium")
+                except Exception as e:  # noqa: BLE001
+                    raise ia.erreur(e)
+                fourn = ia.f
+            scn.update({"id": uuid.uuid4().hex[:12], "cree_le": time.time(), "fichiers": [f.filename for f, _ in contenus],
+                        "cout_import_usd": usd, "fournisseur_import": fourn, "dossier": cible})
+            ecrire(d / "scenarios" / f"{scn['id']}.json", scn)
+            if cible:
+                garder_dossiers(d, dossiers_vides(d) + [cible])
+            yield ligne({"scenario": scn})
+        except HTTPException as e:
+            yield ligne({"erreur": e.detail})
         except Exception as e:  # noqa: BLE001
-            raise ia.erreur(e)
-        f = ia.f
+            yield ligne({"erreur": f"Erreur inattendue : {e}"})
 
-    scn.update({"id": sid, "cree_le": time.time(), "fichiers": [x.filename for x in fichiers],
-                "cout_import_usd": usd, "fournisseur_import": f, "dossier": cible})
-    ecrire(d / "scenarios" / f"{sid}.json", scn)
-    if cible:
-        garder_dossiers(d, dossiers_vides(d) + [cible])
-    return scn
+    return StreamingResponse(flux(), media_type="application/x-ndjson")
 
 
 @app.get("/api/scenarios")

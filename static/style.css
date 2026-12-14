@@ -136,3 +136,9 @@ body, .carte, header, button, input, select, textarea { transition: background-c
 .liste .actions { flex-wrap: wrap; flex-shrink: 1; min-width: 0; }
 @media (max-width: 640px) { .ranger { width: 100%; } }
 #chemin-donnees { word-break: break-all; font-size: .85rem; background: var(--bulle); padding: 2px 6px; border-radius: 4px; }
+
+/* Barre d'avancement de l'import */
+.progression { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.progression .barre { flex: 1; height: 10px; border-radius: 5px; background: var(--bulle); border: 1px solid var(--bord); overflow: hidden; }
+.progression .barre i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 5px; transition: width .4s ease; }
+.progression .pourcent { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--doux); font-size: .9rem; }

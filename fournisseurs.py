@@ -137,7 +137,7 @@ class Claude:
     AVEC_REPLI = {"claude-sonnet-5-5", "claude-opus-5-5"}
 
     def __init__(self, cle: str):
-        self.c = anthropic.Anthropic(api_key=cle)
+        self.c = anthropic.Anthropic(api_key=cle, max_retries=4)  # réessaie seul si le service est surchargé
 
     @staticmethod
     def cout(usage, modele: str) -> float:
@@ -211,7 +211,7 @@ EXCLUS = ("audio", "realtime", "tts", "transcribe", "image", "embed", "moderatio
 class CompatibleOpenAI:
     def __init__(self, fournisseur: str, cle: str):
         self.f = fournisseur
-        self.c = openai.OpenAI(api_key=cle, base_url=FOURNISSEURS[fournisseur]["base_url"], max_retries=2)
+        self.c = openai.OpenAI(api_key=cle, base_url=FOURNISSEURS[fournisseur]["base_url"], max_retries=4)
 
     # -- appels avec options facultatives : si le modèle refuse une option, on réessaie sans,
     #    et on s'en souvient pour ne plus l'envoyer à ce modèle.
@@ -365,6 +365,11 @@ def traduire_erreur(e: Exception, nom_fournisseur: str) -> ErreurIA:
     if isinstance(e, statut):
         if "credit" in msg.lower() or "quota" in msg.lower() or "billing" in msg.lower():
             return ErreurIA(402, f"Crédit ou quota épuisé sur ton compte {nom_fournisseur}.")
+        code = getattr(e, "status_code", 0)
+        if code in (500, 502, 503, 504, 529) or "overloaded" in msg.lower() or "unavailable" in msg.lower():
+            return ErreurIA(503, f"{nom_fournisseur} est surchargé en ce moment (erreur {code or 503}) : le problème vient "
+                                 "de ses serveurs, pas de ta clé. Réessaie dans une minute ou deux. Si cela continue, "
+                                 "choisis un modèle plus léger dans Réglages (par exemple « flash » chez Gemini).")
         return ErreurIA(502, f"Erreur de {nom_fournisseur} : {msg[:300]}")
     if isinstance(e, connexion):
         return ErreurIA(502, f"Impossible de joindre {nom_fournisseur} (connexion Internet ?).")
