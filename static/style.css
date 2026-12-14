@@ -242,3 +242,5 @@ ul.compact { margin: 0; padding-left: 18px; font-size: .92rem; }
 .livre-liste .suite.ko { color: var(--ko); }
 .livre-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ranger select { min-width: 0; flex: 1 1 auto; }
+
+.mentions { font-size: .72rem; line-height: 1.4; color: var(--doux); margin: 14px 0 0; }
