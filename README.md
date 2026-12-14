@@ -75,7 +75,7 @@ Un abonnement (ChatGPT Plus, claude.ai…) ne suffit pas : la clé API est un co
 
 ## 🩺 S'entraîner
 
-1. **Ajoute une station** dans l'onglet **Scénarios** : dépose la fiche, l'IA la lit et la prépare. Tu peux déposer plusieurs fiches d'un coup.
+1. **Ajoute une station** dans l'onglet **Scénarios** : dépose la fiche, l'IA la lit et la prépare. Tu peux déposer plusieurs fiches d'un coup. Tu as un recueil de stations en un seul PDF ? Choisis « un livre de plusieurs stations » : l'IA repère les stations et tu coches celles que tu veux.
 2. **Lance la station** : lis la consigne, puis parle au patient comme le jour de l'examen. Le chrono tourne.
 3. **Termine** : l'IA te donne ta note item par item, tes oublis et les notions à réviser.
 

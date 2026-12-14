@@ -218,3 +218,27 @@ ul.compact { margin: 0; padding-left: 18px; font-size: .92rem; }
 .actions-seance { white-space: nowrap; text-align: right; }
 .actions-seance button { font-size: .82rem; padding: 3px 8px; margin-left: 4px; }
 @media (max-width: 640px) { #carnet-table th:nth-child(5), #carnet-table td:nth-child(5) { display: none; } }
+
+/* Les quatre petits mots (fenêtre avant la première correction) */
+.rappels { border: 1px solid var(--bord); border-radius: 14px; padding: 22px 24px; max-width: 560px; width: calc(100% - 32px); max-height: calc(100vh - 40px); overflow-y: auto; background: var(--carte); color: var(--texte); }
+.rappels::backdrop { background: rgba(0, 0, 0, .45); }
+.rappels h2 { margin: 0 0 4px; font-size: 1.2rem; }
+.rappel { margin: 12px 0; }
+.rappel p { margin: 3px 0 0; font-size: .93rem; line-height: 1.45; color: var(--doux); }
+#rappels-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--bord); }
+.rappels-case { font-size: 1rem; color: var(--texte); font-weight: 600; cursor: pointer; }
+.rappels-case input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+/* Import d'un livre : liste des stations repérées */
+.livre { border: 1px solid var(--bord); border-radius: 10px; padding: 12px 14px; margin-top: 10px; }
+.livre[hidden] { display: none; }
+.livre h3 { margin: 0 0 4px; font-size: 1rem; }
+.livre-liste { list-style: none; margin: 8px 0; padding: 0; max-height: 340px; overflow-y: auto; border-top: 1px solid var(--bord); }
+.livre-liste li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid var(--bord); font-size: .93rem; }
+.livre-liste label { display: flex; gap: 8px; align-items: baseline; flex: 1 1 240px; min-width: 0; cursor: pointer; }
+.livre-liste .suite { font-size: .85rem; color: var(--doux); flex-basis: 100%; padding-left: 26px; }
+.livre-liste .suite:empty { display: none; }
+.livre-liste .suite.ok { color: var(--ok); }
+.livre-liste .suite.ko { color: var(--ko); }
+.livre-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ranger select { min-width: 0; flex: 1 1 auto; }

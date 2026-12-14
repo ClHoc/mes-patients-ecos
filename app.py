@@ -755,6 +755,9 @@ async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cibl
             pieces = []
             for i, (f, data) in enumerate(contenus, 1):
                 pieces.append(piece_depuis_fichier(f, data))
+                if pieces[-1].type == "pdf" and (n := pages_pdf(data)) > 40:
+                    raise HTTPException(400, f"{f.filename} fait {n} pages : c'est sans doute un recueil de plusieurs stations. "
+                                             "Choisis « un livre de plusieurs stations » dans le menu à côté du fichier.")
                 yield ligne({"etape": "lecture", "fait": i, "total": len(contenus), "fichier": f.filename})
             yield ligne({"etape": "analyse", "ia": "Démo" if DEMO else nom_f(ia.f)})
             if DEMO:
@@ -780,6 +783,157 @@ async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cibl
             yield ligne({"erreur": f"Erreur inattendue : {e}"})
 
     return StreamingResponse(flux(), media_type="application/x-ndjson")
+
+
+# ---- Import d'un livre (un PDF qui contient plusieurs stations) -------------
+# 1. /api/livres : le PDF est gardé de côté et l'IA repère où commence et finit chaque station.
+# 2. La page montre la liste ; l'étudiant choisit. 3. /api/livres/{id}/station importe une station à la fois.
+class StationReperee(BaseModel):
+    titre: str
+    page_debut: int
+    page_fin: int
+
+
+class Decoupage(BaseModel):
+    stations: List[StationReperee]
+
+
+PROMPT_LIVRE = """Voici, page par page, le début du texte d'un recueil de stations d'ECOS (examens cliniques objectifs structurés) de {n} pages. Chaque page est introduite par « === PAGE numéro === ».
+
+Repère chaque station du recueil et donne pour chacune :
+- titre : court, avec son numéro s'il y en a un et son thème (par exemple « Station 12 - Douleur thoracique ») ;
+- page_debut et page_fin : la première et la dernière page de la station, incluses. Une station comprend tout ce qui lui appartient : consigne de l'étudiant, fiche du patient standardisé, grille d'évaluation, correction ou commentaires.
+
+Règles :
+- Ignore ce qui n'est pas une station : couverture, sommaire, préface, pages de cours ou de méthode, index, publicité.
+- Les stations ne se chevauchent pas et se suivent dans l'ordre des pages.
+- N'invente rien : si le document ne contient aucune station, renvoie une liste vide.
+"""
+
+
+def pages_pdf(data: bytes) -> int:
+    import pymupdf
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            return doc.page_count
+    except Exception:  # noqa: BLE001  (PDF illisible : l'import normal dira pourquoi)
+        return 0
+
+
+def dossier_livres(d: Path) -> Path:
+    """Livres en cours d'import ; ceux de plus de deux jours sont effacés."""
+    p = d / "livres"
+    p.mkdir(exist_ok=True)
+    for vieux in p.glob("*.pdf"):
+        if time.time() - vieux.stat().st_mtime > 2 * 86400:
+            vieux.unlink(missing_ok=True)
+    return p
+
+
+@app.post("/api/livres")
+async def reperer_livre(fichier: UploadFile = File(...), x_etudiant: Optional[str] = Header(None)):
+    """Garde le PDF de côté et renvoie les stations repérées : {livre, nom, pages, stations: [{titre, debut, fin}]}."""
+    import pymupdf
+
+    d = dossier(x_etudiant)
+    data = await fichier.read()
+    if not (fichier.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(400, "Le mode « livre » accepte uniquement un fichier PDF.")
+    ia = None if DEMO else IA()
+
+    def travail():
+        try:
+            doc = pymupdf.open(stream=data, filetype="pdf")
+        except Exception:  # noqa: BLE001
+            raise HTTPException(400, "Ce PDF est illisible ou protégé par un mot de passe.")
+        n = doc.page_count
+        if n > 1200:
+            raise HTTPException(400, f"Ce PDF fait {n} pages : c'est trop pour un seul import. Découpe-le en plusieurs fichiers.")
+        debuts = [re.sub(r"\s+", " ", page.get_text()).strip()[:450] for page in doc]
+        if sum(1 for t in debuts if len(t) >= 40) < 0.3 * n:
+            raise HTTPException(400, "Ce PDF est fait d'images (pages scannées) : l'application ne peut pas y repérer les stations. "
+                                     "Importe plutôt chaque station séparément, par exemple en photos.")
+        if DEMO:
+            time.sleep(1.5)
+            taille = max(1, n // 3)
+            brut = [{"titre": f"Station {i + 1} (démo)", "page_debut": i * taille + 1, "page_fin": min(n, (i + 1) * taille)}
+                    for i in range(min(3, n))]
+        else:
+            texte = "\n".join(f"=== PAGE {i} ===\n{t}" for i, t in enumerate(debuts, 1))
+            piece = F.Piece("texte", texte=texte, nom=fichier.filename)
+            try:
+                (rep_ia, _), _ = ia.avec_secours("correction", lambda m: ia.api.extraire(
+                    [piece], PROMPT_LIVRE.format(n=n), Decoupage, m, "medium"))
+            except Exception as e:  # noqa: BLE001
+                raise ia.erreur(e)
+            brut = rep_ia["stations"]
+        stations = []
+        for st in sorted(brut, key=lambda x: x["page_debut"]):
+            debut, fin = max(1, min(n, st["page_debut"])), max(1, min(n, st["page_fin"]))
+            if fin < debut:
+                debut, fin = fin, debut
+            stations.append({"titre": st["titre"].strip()[:120] or f"Pages {debut} à {fin}", "debut": debut, "fin": min(fin, debut + 39)})
+        if not stations:
+            raise HTTPException(422, "Aucune station n'a été repérée dans ce PDF. Est-ce bien un recueil de stations d'ECOS ?")
+        livre = uuid.uuid4().hex[:12]
+        (dossier_livres(d) / f"{livre}.pdf").write_bytes(data)
+        return {"livre": livre, "nom": fichier.filename, "pages": n, "stations": stations}
+
+    return await run_in_threadpool(travail)
+
+
+class StationDuLivre(BaseModel):
+    titre: str = ""
+    debut: int
+    fin: int
+    nom_livre: str = ""
+    dossier_cible: str = ""
+
+
+@app.post("/api/livres/{livre}/station")
+def importer_station_du_livre(livre: str, body: StationDuLivre, x_etudiant: Optional[str] = Header(None)):
+    """Importe une station du livre : ses pages sont extraites puis lues par l'IA, comme une fiche normale."""
+    import pymupdf
+
+    d = dossier(x_etudiant)
+    p = dossier_livres(d) / f"{ident_ok(livre)}.pdf"
+    if not p.exists():
+        raise HTTPException(404, "Ce livre n'est plus en mémoire : dépose-le à nouveau.")
+    cible = DOSSIER_AUTO if body.dossier_cible == DOSSIER_AUTO else nom_dossier(body.dossier_cible)
+    with pymupdf.open(p) as src:
+        debut, fin = max(1, body.debut), min(src.page_count, body.fin)
+        if fin < debut or fin - debut > 39:
+            raise HTTPException(400, "Pages invalides pour cette station (40 pages au plus).")
+        extrait = pymupdf.open()
+        extrait.insert_pdf(src, from_page=debut - 1, to_page=fin - 1)
+        data = extrait.tobytes()
+    origine = f"{body.nom_livre or 'livre'}, pages {debut} à {fin}"
+    if DEMO:
+        time.sleep(1)
+        scn, usd, fourn = dict(DEMO_SCENARIO, titre=body.titre or DEMO_SCENARIO["titre"]), 0.0, "demo"
+    else:
+        ia = IA()
+        consigne = PROMPT_IMPORT + (f"\nCe document est un extrait d'un recueil : il peut contenir la fin de la station précédente ou le "
+                                    f"début de la suivante. Ne retiens que la station « {body.titre} »." if body.titre else "")
+        try:
+            (scn, usd), _ = ia.avec_secours("correction", lambda m: ia.api.extraire(
+                [F.Piece("pdf", donnees=data, media_type="application/pdf", nom=origine)], consigne, Scenario, m, "medium"))
+        except Exception as e:  # noqa: BLE001
+            raise ia.erreur(e)
+        fourn = ia.f
+    ou = matiere_de(scn, [x["nom"] for x in liste_dossiers(d)]) if cible == DOSSIER_AUTO else cible
+    scn.update({"id": uuid.uuid4().hex[:12], "cree_le": time.time(), "fichiers": [origine],
+                "cout_import_usd": usd, "fournisseur_import": fourn, "dossier": ou})
+    ecrire(d / "scenarios" / f"{scn['id']}.json", scn)
+    if ou:
+        garder_dossiers(d, dossiers_vides(d) + [ou])
+    return scn
+
+
+@app.delete("/api/livres/{livre}")
+def oublier_livre(livre: str, x_etudiant: Optional[str] = Header(None)):
+    (dossier_livres(dossier(x_etudiant)) / f"{ident_ok(livre)}.pdf").unlink(missing_ok=True)
+    return {"ok": True}
 
 
 @app.get("/api/scenarios")

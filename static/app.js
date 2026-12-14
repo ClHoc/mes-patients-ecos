@@ -261,12 +261,96 @@ function barreAttente(zoneSel, etatSel, texte, dureeTypique) {
 // Plusieurs fichiers : soit une station par fichier (plusieurs fiches PDF ou Word), soit les pages d'une seule
 // station (photos). Le menu n'apparaît que s'il y a plusieurs fichiers ; il est préréglé selon leur type.
 function majModeImport() {
-  const fichiers = [...$("#fichiers").files];
-  $("#import-mode").closest("label").hidden = fichiers.length < 2;
-  if (fichiers.length >= 2) $("#import-mode").value = fichiers.every((f) => f.type.startsWith("image/")) ? "une" : "chacun";
+  const fichiers = [...$("#fichiers").files], sel = $("#import-mode");
+  const unPdf = fichiers.length === 1 && fichiers[0].name.toLowerCase().endsWith(".pdf");
+  sel.closest("label").hidden = fichiers.length < 2 && !unPdf;
+  sel.closest("label").firstChild.textContent = unPdf ? "Ce fichier est " : "Ces fichiers sont ";
+  if (unPdf) {  // un seul PDF : une fiche, ou un recueil de stations
+    sel.innerHTML = `<option value="une">une seule station</option><option value="livre">un livre de plusieurs stations</option>`;
+  } else if (fichiers.length >= 2) {
+    sel.innerHTML = `<option value="chacun">une station par fichier</option><option value="une">les pages d'une seule station</option>`;
+    sel.value = fichiers.every((f) => f.type.startsWith("image/")) ? "une" : "chacun";
+  }
 }
 $("#fichiers").addEventListener("change", majModeImport);
 majModeImport();
+
+// ---- Import d'un livre : l'IA repère les stations, l'étudiant choisit, puis on les importe une à une.
+let livre = null;  // { livre, nom, pages, stations }
+function fermerLivre() {
+  if (livre) api(`/api/livres/${livre.livre}`, { method: "DELETE" }).catch(() => {});
+  livre = null;
+  $("#livre-panneau").hidden = true;
+}
+async function repererLivre(fichier) {
+  fermerLivre();
+  const fd = new FormData();
+  fd.append("fichier", fichier);
+  $("#btn-import").disabled = true;
+  const fin = barreAttente("#import-progression", "#import-etat", "L'IA cherche les stations dans le livre (souvent 20 à 60 secondes)", 30);
+  try {
+    livre = await api("/api/livres", { method: "POST", body: fd });
+    fin(true, "");
+    $("#fichiers").value = "";
+    majModeImport();
+    const n = livre.stations.length;
+    $("#livre-titre").textContent = `${n} station${n > 1 ? "s repérées" : " repérée"} dans « ${livre.nom} » (${livre.pages} pages)`;
+    $("#livre-liste").innerHTML = livre.stations.map((st, i) =>
+      `<li><label><input type="checkbox" data-i="${i}" checked> <span class="titre">${echap(st.titre)}</span></label>
+        <span class="meta">${st.debut === st.fin ? "page " + st.debut : `pages ${st.debut} à ${st.fin}`}</span><span class="suite"></span></li>`).join("");
+    etat("#livre-etat", "");
+    majBoutonLivre();
+    $("#livre-panneau").hidden = false;
+  } catch (err) { fin(false); etat("#import-etat", err.message, true); }
+  $("#btn-import").disabled = false;
+}
+const casesLivre = () => [...document.querySelectorAll("#livre-liste input:not(:disabled)")];
+function majBoutonLivre() {
+  const n = casesLivre().filter((c) => c.checked).length;
+  $("#livre-importer").textContent = n ? `Importer ${n} station${n > 1 ? "s" : ""}` : "Aucune station cochée";
+  $("#livre-importer").disabled = !n;
+}
+$("#livre-liste").addEventListener("change", majBoutonLivre);
+$("#livre-tout").onclick = () => { const cs = casesLivre(), tout = cs.every((c) => c.checked); cs.forEach((c) => (c.checked = !tout)); majBoutonLivre(); };
+$("#livre-annuler").onclick = () => { fermerLivre(); etat("#import-etat", ""); };
+$("#livre-importer").onclick = async () => {
+  const choisies = casesLivre().filter((c) => c.checked), dossierCible = $("#import-dossier").value;
+  for (const b of ["#livre-importer", "#livre-tout", "#livre-annuler", "#btn-import"]) $(b).disabled = true;
+  let faites = 0, ratees = 0, arret = "";
+  for (const [k, c] of choisies.entries()) {
+    const st = livre.stations[Number(c.dataset.i)], suite = c.closest("li").querySelector(".suite");
+    suite.className = "suite";
+    suite.textContent = "… en cours";
+    progression(100 * k / choisies.length, `Station ${k + 1} / ${choisies.length} : ${st.titre}`);
+    try {
+      await api(`/api/livres/${livre.livre}/station`, { method: "POST", headers: JSONH,
+        body: JSON.stringify({ titre: st.titre, debut: st.debut, fin: st.fin, nom_livre: livre.nom, dossier_cible: dossierCible }) });
+      faites++;
+      suite.className = "suite ok";
+      suite.textContent = "✔ importée";
+      c.checked = false;
+      c.disabled = true;
+      chargerScenarios();
+    } catch (err) {
+      ratees++;
+      suite.className = "suite ko";
+      suite.textContent = "✘ " + err.message;
+      if (/quota|crédit|clé/i.test(err.message)) { arret = err.message; break; }  // inutile d'insister
+    }
+  }
+  $("#import-progression").hidden = true;
+  for (const b of ["#livre-tout", "#livre-annuler", "#btn-import"]) $(b).disabled = false;
+  majBoutonLivre();
+  const reste = casesLivre().filter((c) => c.checked).length;
+  const bilan = `${faites} station${faites > 1 ? "s importées" : " importée"}.`;
+  if (!reste && !ratees) {
+    fermerLivre();
+    etat("#import-etat", bilan);
+  } else {
+    etat("#livre-etat", bilan + (arret ? " Import arrêté : " + arret : ` ${ratees} en échec.`) +
+      " Les stations encore cochées peuvent être relancées avec le bouton, maintenant ou plus tard dans la journée.", true);
+  }
+};
 
 // Importe un groupe de fichiers comme UNE station. suivre(part de 0 à 1, texte) ; renvoie le scénario.
 async function importerUneStation(fichiers, dossierCible, suivre) {
@@ -300,6 +384,7 @@ $("#form-import").addEventListener("submit", async (e) => {
   e.preventDefault();
   const fichiers = [...$("#fichiers").files];
   if (!fichiers.length) return;
+  if (fichiers.length === 1 && !$("#import-mode").closest("label").hidden && $("#import-mode").value === "livre") return repererLivre(fichiers[0]);
   const dossierCible = $("#import-dossier").value;
   // Une station par fichier, ou tous les fichiers pour une seule station.
   const lots = fichiers.length > 1 && $("#import-mode").value === "chacun" ? fichiers.map((f) => [f]) : [fichiers];
@@ -776,6 +861,7 @@ $("#form-texte").addEventListener("submit", (e) => {
 $("#btn-terminer").onclick = async () => {
   if (!seance) return;
   if (!confirm("Terminer la station et lancer la correction ?")) return;
+  if (!(await rappelsValides())) return;  // la toute première fois : les quatre petits mots
   quitterSeance();
   $("#btn-terminer").disabled = true;
   await Promise.race([live.fermeture, new Promise((r) => setTimeout(r, 1500))]);  // le serveur range le dernier échange
@@ -1328,3 +1414,32 @@ function majReglagesLive() {
 }
 $("#reglage-mode").onchange = (e) => { localStorage.setItem("ecos_mode", e.target.value); majReglagesLive(); };
 $("#reglage-interruption").onchange = (e) => localStorage.setItem("ecos_live_interruption", e.target.checked ? "1" : "0");
+
+// ---------------------------------------------------------------- les quatre petits mots
+// Montrés une fois par étudiant, avant sa première correction : il coche « J'ai compris » pour continuer.
+const cleRappels = () => "ecos_compris_" + etudiant.trim().toLowerCase();
+function ouvrirRappels(relecture) {
+  const d = $("#rappels"), case_ = $("#rappels-ok"), bouton = $("#rappels-continuer");
+  case_.checked = relecture;
+  case_.disabled = relecture;
+  $("#rappels-coche").hidden = !relecture;
+  bouton.disabled = !relecture;
+  bouton.textContent = relecture ? "Fermer" : "Voir ma correction";
+  d.returnValue = "";
+  d.showModal();
+  d.scrollTop = 0;
+  return new Promise((fini) => d.addEventListener("close", () => fini(d.returnValue === "ok"), { once: true }));
+}
+$("#rappels-ok").onchange = (e) => {
+  $("#rappels-coche").hidden = !e.target.checked;
+  $("#rappels-continuer").disabled = !e.target.checked;
+};
+$("#rappels-form").addEventListener("submit", () => { $("#rappels").returnValue = "ok"; });
+$("#rappels-continuer").value = "ok";
+async function rappelsValides() {
+  if (localStorage.getItem(cleRappels()) === "1") return true;
+  if (!(await ouvrirRappels(false))) return false;  // fermé avec Échap : la station continue
+  localStorage.setItem(cleRappels(), "1");
+  return true;
+}
+$("#btn-relire-rappels").onclick = () => ouvrirRappels(true);
