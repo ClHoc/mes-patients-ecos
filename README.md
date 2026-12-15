@@ -72,6 +72,8 @@ Pas besoin de s'y connaître en informatique. Compte un quart d'heure, une seule
 
 Un raccourci **Mes Patients ECOS** est créé sur ton Bureau. Les prochaines fois, double-clique simplement dessus.
 
+/!\ Les première fois le processus peut durer un peut de temps (quelques secondes), cela sera normalement plus rapide ensuite.
+
 **Sur Mac**
 1. Double-clique sur **Mes Patients ECOS** dans **Applications**.
 2. La première fois, macOS refuse de l'ouvrir. C'est normal. Ouvre le menu  > **Réglages Système** > **Confidentialité et sécurité**, descends tout en bas et clique sur **Ouvrir quand même**.
