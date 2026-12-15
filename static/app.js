@@ -59,6 +59,10 @@ $("#form-login").addEventListener("submit", (e) => {
 // ---------------------------------------------------------------- scénarios
 const DOSSIER_AUTO = "__auto__";  // à l'import : dossier de la matière, choisi par l'application
 const NON_CLASSES = "Non classés";
+const DOSSIER_IA = "Stations générées par l'IA";  // même nom que dans app.py
+const BADGE_IA = '<span class="badge ia" title="Station inventée par l\'IA, non relue par un enseignant">🤖 Générée par l\'IA</span>';
+$("#hasard-origine").value = localStorage.getItem("ecos_hasard_origine") ?? "importees";
+$("#hasard-origine").addEventListener("change", (e) => localStorage.setItem("ecos_hasard_origine", e.target.value));
 let hasardChoix = "*";  // « Tirer parmi » : "*" = tous les dossiers
 $("#hasard-faites").value = localStorage.getItem("ecos_hasard_faites") || "";
 $("#hasard-faites").addEventListener("change", (e) => localStorage.setItem("ecos_hasard_faites", e.target.value));
@@ -91,6 +95,11 @@ async function chargerScenarios() {
       optionsDossiers(dossiers, dossiers.some((d) => d.nom === imp) ? imp : "");
     if (imp === DOSSIER_AUTO) $("#import-dossier").value = DOSSIER_AUTO;
     const nbNC = scns.filter((s) => !s.dossier).length;
+    const nbIA = scns.filter((s) => s.generee).length;
+    const [oImp, oIA, oTout] = $("#hasard-origine").options;
+    oImp.textContent = `Mes stations importées seulement (${scns.length - nbIA})`;
+    oIA.textContent = `🤖 Stations générées par l'IA seulement (${nbIA})`;
+    oTout.textContent = `Importées + 🤖 générées par l'IA (${scns.length})`;
     $("#hasard-dossier").innerHTML = `<option value="*">Tous les dossiers (${scns.length})</option>` +
       dossiers.map((d) => `<option value="${echap(d.nom)}">${echap(d.nom)} (${d.nb})</option>`).join("") +
       (nbNC && dossiers.length ? `<option value="">${NON_CLASSES} (${nbNC})</option>` : "");
@@ -109,7 +118,7 @@ async function chargerScenarios() {
       const det = document.createElement("details");
       det.className = "dossier";
       det.open = !dossiersOuverts.includes(g);
-      det.innerHTML = `<summary><span class="dossier-nom">📁 ${echap(g || NON_CLASSES)}</span> <span class="meta">${contenu.length}</span>
+      det.innerHTML = `<summary><span class="dossier-nom">${g === DOSSIER_IA ? "🤖" : "📁"} ${echap(g || NON_CLASSES)}</span> <span class="meta">${contenu.length}</span>
         ${g ? '<span class="dossier-actions"><button type="button" data-a="renommer">Renommer</button><button type="button" data-a="supprimer" title="Supprimer le dossier">🗑</button></span>' : ""}</summary>
         <ul class="liste">${contenu.length ? "" : '<li class="aide">Dossier vide : importe un scénario dedans ou déplaces-en un ici.</li>'}</ul>`;
       det.addEventListener("toggle", () => {
@@ -134,7 +143,7 @@ async function chargerScenarios() {
       const ul = det.querySelector("ul");
       for (const s of contenu) {
         const li = document.createElement("li");
-        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}</div></div>
+        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${s.generee ? BADGE_IA : ""} ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee && !s.generee ? " (grille proposée par l'IA)" : ""}</div></div>
           <div class="actions"><button class="principal">Lancer</button><select title="Ranger dans un dossier" aria-label="Dossier">${optionsDossiers(dossiers, s.dossier || "")}</select><button title="Supprimer">🗑</button></div>`;
         const [lancer, suppr] = li.querySelectorAll("button");
         lancer.onclick = () => lancerSeance(s.id);
@@ -185,7 +194,27 @@ $("#form-hasard").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = $("#hasard-dossier").value;
   const f = $("#hasard-faites").value;
-  lancerSeance(null, v === "*" ? null : v, f === "" ? null : Number(f));
+  lancerSeance(null, v === "*" ? null : v, f === "" ? null : Number(f), $("#hasard-origine").value || null);
+});
+
+// Station inventée par l'IA : marquée 🤖 et rangée dans le dossier DOSSIER_IA.
+api("/api/matieres").then((ms) => $("#generer-matiere").insertAdjacentHTML("beforeend",
+  ms.map((m) => `<option>${echap(m)}</option>`).join(""))).catch(() => {});
+$("#form-generer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const b = $("#btn-generer");
+  b.disabled = true;
+  const fin = barreAttente("#generer-progression", "#generer-etat", "L'IA invente la station", 25);
+  try {
+    const s = await api("/api/scenarios/generer", { method: "POST", headers: JSONH,
+      body: JSON.stringify({ matiere: $("#generer-matiere").value, theme: $("#generer-theme").value }) });
+    fin(true);
+    etat("#generer-etat", `🤖 Station créée dans le dossier « ${DOSSIER_IA} » (${s.specialite}). Son titre y est visible : pour la découvrir comme à l'examen, tire-la au sort.`);
+    $("#generer-theme").value = "";
+    dossiersOuverts = dossiersOuverts.filter((n) => n !== DOSSIER_IA);
+    await chargerScenarios();
+  } catch (err) { fin(false); etat("#generer-etat", err.message, true); }
+  b.disabled = false;
 });
 
 // Import avec avancement : envoi des fichiers (pourcentage réel), lecture fichier par fichier,
@@ -749,14 +778,15 @@ function bulle(role, texte) {
 }
 
 // scenarioId null = tirage au sort, dans le dossier donné (undefined/null = tous, "" = non classés)
-async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
-  const corps = scenarioId ? { scenario_id: scenarioId } : { hasard: true, dossier: dossierHasard ?? null, max_faites: maxFaites ?? null };
+async function lancerSeance(scenarioId, dossierHasard, maxFaites, origine) {
+  const corps = scenarioId ? { scenario_id: scenarioId } : { hasard: true, dossier: dossierHasard ?? null, max_faites: maxFaites ?? null, origine: origine ?? null };
   try {
     seance = await api("/api/seances", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
   } catch (err) { alert(err.message); return majBandeauCle(); }
   seanceFinie = false;
   voixPourSeance(seance.voix);
   $("#seance-titre").textContent = seance.hasard ? "🎲 Station tirée au sort" : seance.titre;
+  $("#seance-generee").hidden = !seance.generee;
   $("#seance-consigne").textContent = seance.consigne;
   $("#seance-ia").textContent = "Patient joué par " + seance.ia;
   $("#fil").innerHTML = "";
@@ -882,6 +912,7 @@ function afficherCorrection(s) {
   const c = s.correction;
   seance = null;
   $("#corr-titre").textContent = s.titre;
+  $("#corr-generee").hidden = !s.generee;
   $("#corr-note").textContent = `${c.note} / ${c.note_max}`;
   $("#corr-diag").innerHTML = `Diagnostic évoqué : <strong>${echap(c.diagnostic_evoque_par_etudiant)}</strong> <span class="${c.diagnostic_correct ? "ok" : "ko"}">${c.diagnostic_correct ? "✔ correct" : "✘ incorrect ou absent"}</span>`;
   $("#corr-synthese").textContent = c.synthese;
@@ -968,7 +999,7 @@ function rendreCarnet() {
 
   $("#carnet-table tbody").innerHTML = liste.map((s) =>
     `<tr data-id="${s.id}"><td>${dateFr(s.date)}</td>
-      <td>${echap(s.titre)}<div class="meta">${[s.dossier && "📁 " + echap(s.dossier), s.hasard && "🎲 au hasard", s.en_direct && "🎙 en direct"].filter(Boolean).join(" · ")}</div></td>
+      <td>${echap(s.titre)}<div class="meta">${[s.dossier && "📁 " + echap(s.dossier), s.generee && "🤖 générée par l'IA", s.hasard && "🎲 au hasard", s.en_direct && "🎙 en direct"].filter(Boolean).join(" · ")}</div></td>
       <td class="note-cellule">${s.note}/${s.note_max}<div class="jauge" title="${pc(s)} %"><i style="width:${pc(s)}%"></i></div></td>
       <td class="${s.diagnostic_correct ? "ok" : "ko"}">${s.diagnostic_correct ? "✔ trouvé" : "✘ manqué"}</td>
       <td>${echap(s.notions_a_reviser.slice(0, 2).join(" ; "))}</td>
