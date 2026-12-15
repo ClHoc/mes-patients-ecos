@@ -6,7 +6,7 @@ Tu déposes la fiche d'une station (PDF, Word, photos ou texte). L'IA joue le pa
 
 L'application est **gratuite** et tourne **sur ton ordinateur**, dans ton navigateur.
 
-## 🤗 Quatre petits mots avant de te lancer
+## 🤗 Cinq petits mots avant de te lancer
 
 Rien de grave, juste de quoi partir du bon pied. 😉
 
@@ -15,6 +15,9 @@ Elle fait de son mieux, mais il lui arrive de se tromper, sur ta note comme sur 
 
 **🔒 L'IA a une bonne mémoire… et des patrons curieux.**
 Tes fiches, tes questions et ta voix voyagent jusqu'à l'IA que tu as choisie (Google, OpenAI, Anthropic ou Mistral), et elles peuvent y rester, surtout avec les offres gratuites. Alors on garde les bons réflexes : pas de données de vrais patients, et rien de trop personnel. Le secret médical, ça commence dès maintenant. 😉
+
+**🎙️ Quand l'application tourne, le micro peut écouter.**
+Pendant une station, ton micro est ouvert : tout ce qui se dit dans la pièce peut être capté, envoyé à l'IA et enregistré chez elle, y compris la voix de tes colocs ou un coup de fil. Alors, avant de parler d'autre chose que de ta station, termine-la et clique sur **Quitter**. On ne laisse pas l'application ouverte « en fond » pendant une conversation privée. 🤫
 
 **📚 Merci aux auteurs des stations.**
 Derrière chaque station et chaque annale, il y a des enseignants et des éditeurs. Un grand merci à eux ! 🙏 Dépose seulement des documents que tu as le droit d'utiliser, et garde-les pour toi. Là-dessus, c'est toi le ou la chef : l'application te fait confiance, et la responsabilité t'appartient. 🤝
@@ -167,17 +170,36 @@ Clique sur **Quitter**, en haut de la page, puis ferme l'onglet. La fenêtre noi
 | La page affiche « Ce site est inaccessible » | La fenêtre noire a été fermée : relance l'application depuis le raccourci du Bureau. |
 | Un bandeau demande de relancer l'application | Clique sur **Quitter**, puis relance-la. |
 
-## 🔑 Les autres IA (payantes)
+## 🔑 La clé API et le budget : c'est toi qui choisis
 
-Si tu préfères une autre IA que Google, c'est possible. Elles sont payantes, quelques centimes par station :
+**C'est quoi, une clé API ?**
+L'application ne contient pas d'IA : elle en appelle une sur Internet (Google, Anthropic, OpenAI ou Mistral). La clé API est ton badge d'accès personnel chez ce fournisseur. Elle reste sur ton ordinateur et ne passe par aucun serveur de l'application.
 
-| IA | Où créer la clé |
-|---|---|
-| Claude (Anthropic) | platform.claude.com |
-| ChatGPT (OpenAI) | platform.openai.com |
-| Mistral (France) | console.mistral.ai |
+**Pourquoi chacun a la sienne ?**
+Faire tourner une IA a un coût, et ce coût dépend de l'usage : plus tu fais de stations, et plus le modèle est puissant, plus ça coûte. Plutôt qu'un abonnement commun, il a été décidé que **chaque étudiant·e choisit lui-même ou elle-même le budget qu'il ou elle accorde à l'IA**. Pas de compte à créer chez nous, pas d'intermédiaire, et personne ne paie pour les autres.
 
-Un abonnement (ChatGPT Plus, claude.ai…) ne suffit pas : la clé API est un compte à part. Dans **Réglages**, choisis l'IA, colle sa clé et clique sur **Enregistrer**, comme à l'étape 6.
+**Deux façons de faire**
+- **Gratuit, avec Google (Gemini).** Rien à payer, pas de carte bancaire. En échange, le nombre de questions par jour est limité, et Google peut utiliser tes échanges pour améliorer ses modèles. C'est le réglage conseillé pour commencer (étapes 5 à 7).
+- **Payant, avec le fournisseur de ton choix.** Les modèles sont un poil plus performants et il n'y a plus de limite journalière. Tu paies à l'usage : tu mets un peu de crédit (5 € suffisent pour démarrer) et il baisse au fil des stations. Sur les offres payantes, les fournisseurs annoncent en général ne pas entraîner leurs modèles avec tes échanges : vérifie leurs conditions.
+
+**Combien ça coûte ?**
+
+| IA | Où créer la clé | Coût d'une station | Pour 100 stations |
+|---|---|---|---|
+| Gemini (Google), offre gratuite | [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys) | 0 € | 0 € |
+| Gemini (Google), offre payante | [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys) | environ 5 à 10 centimes | environ 5 à 10 € |
+| Claude (Anthropic) | [platform.claude.com](https://platform.claude.com) | environ 5 à 10 centimes | environ 5 à 10 € |
+| ChatGPT (OpenAI) | [platform.openai.com](https://platform.openai.com) | environ 5 à 15 centimes | environ 5 à 15 € |
+| Mistral (France) | [console.mistral.ai](https://console.mistral.ai) | environ 2 à 15 centimes | environ 2 à 15 € |
+
+<sub>Ordres de grandeur estimés en décembre 2026 pour une station de 8 minutes (environ 25 questions) suivie de sa correction, avec les modèles courants de chaque fournisseur. Ce ne sont pas des tarifs officiels : les prix changent souvent et dépendent du modèle choisi. Les tarifs à jour sont sur le site de chaque fournisseur. Importer un livre entier ou choisir le modèle le plus puissant coûte plus cher.</sub>
+
+**Garder la main sur ton budget**
+- Chez chaque fournisseur payant, tu peux fixer une **limite de dépense** (rubrique « Billing » ou « Limits ») : une fois atteinte, l'IA s'arrête, et rien de plus n'est débité.
+- Un abonnement (ChatGPT Plus, claude.ai…) ne suffit pas : la clé API est un compte à part.
+- Ta clé, c'est comme un mot de passe : ne la partage pas et ne la publie nulle part.
+
+Pour changer d'IA : dans **Réglages**, choisis l'IA, colle sa clé et clique sur **Enregistrer**, comme à l'étape 6.
 
 ## 🩺 Aller plus loin
 
