@@ -79,13 +79,13 @@ Un raccourci **Mes Patients ECOS** est créé sur ton Bureau. Les prochaines foi
 
 **Quel navigateur ?** Utilise **Chrome** ou **Edge**. Si l'application s'ouvre dans Firefox ou Safari, copie l'adresse affichée en haut (elle ressemble à `http://127.0.0.1:8000`) et colle-la dans Chrome ou Edge.
 
-### Étape 4 : Inscrit toi avec ton prénom / nom / pseudo / ou numéro de maticule
+### Étape 4 : Inscrit toi avec ton prénom / nom / pseudo ....
 
-L'application te demande ton prénom (ou un pseudo). Écris-le et clique sur **Entrer**.
+L'application te demande ton identifiant. Écris-le et clique sur **Entrer**.
 
 Il sert seulement à ranger ton carnet sur ton ordinateur. Il n'est envoyé nulle part. Si vous êtes plusieurs sur le même ordinateur, chacun écrit son prénom et retrouve ses propres séances.
 
-Pas de mots de passes, toute est stocké hors ligne sur ton ordinateur, seule les utilisateurs de ton ordinateur ont accès à ton compte et test infos !
+Pas de mots de passes, toute est stocké hors ligne sur ton ordinateur, seule les utilisateurs de ton ordinateur ont accès à ton compte et tes infos !
 
 ### Étape 5 : obtenir ta clé gratuite chez Google
 
