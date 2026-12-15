@@ -184,13 +184,13 @@ Faire tourner une IA a un coût, et ce coût dépend de l'usage : plus tu fais d
 
 **Combien ça coûte ?**
 
-| IA | Où créer la clé | Coût d'une station | 
-|---|---|---|---|
-| Gemini (Google), offre gratuite | [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys) | 0 € | 
-| Gemini (Google), offre payante | [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys) | environ 5 à 10 centimes | 
-| Claude (Anthropic) | [platform.claude.com](https://platform.claude.com) | environ 5 à 10 centimes | 
-| ChatGPT (OpenAI) | [platform.openai.com](https://platform.openai.com) | environ 5 à 15 centimes | 
-| Mistral (France) | [console.mistral.ai](https://console.mistral.ai) | environ 2 à 15 centimes | 
+| IA | Où créer la clé | Coût d'une station |
+|---|---|---|
+| Gemini (Google), offre gratuite | [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys) | 0 € |
+| Gemini (Google), offre payante | [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys) | environ 5 à 10 centimes |
+| Claude (Anthropic) | [platform.claude.com](https://platform.claude.com) | environ 5 à 10 centimes |
+| ChatGPT (OpenAI) | [platform.openai.com](https://platform.openai.com) | environ 5 à 15 centimes |
+| Mistral (France) | [console.mistral.ai](https://console.mistral.ai) | environ 2 à 15 centimes |
 
 <sub>Ordres de grandeur estimés en décembre 2026 pour une station de 8 minutes (environ 25 questions) suivie de sa correction, avec les modèles courants de chaque fournisseur. Ce ne sont pas des tarifs officiels : les prix changent souvent et dépendent du modèle choisi. Les tarifs à jour sont sur le site de chaque fournisseur. Importer un livre entier ou choisir le modèle le plus puissant coûte plus cher.</sub>
 
