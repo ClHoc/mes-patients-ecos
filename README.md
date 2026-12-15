@@ -176,7 +176,7 @@ Clique sur **Quitter**, en haut de la page, puis ferme l'onglet. La fenêtre noi
 L'application ne contient pas d'IA : elle en appelle une sur Internet (Google, Anthropic, OpenAI ou Mistral). La clé API est ton badge d'accès personnel chez ce fournisseur. Elle reste sur ton ordinateur et ne passe par aucun serveur de l'application.
 
 **Pourquoi chacun a la sienne ?**
-Faire tourner une IA a un coût, et ce coût dépend de l'usage : plus tu fais de stations, et plus le modèle est puissant, plus ça coûte. Plutôt qu'un abonnement commun, il a été décidé que **chaque étudiant·e choisit lui-même ou elle-même le budget qu'il ou elle accorde à l'IA**. Pas de compte à créer chez nous, pas d'intermédiaire, et personne ne paie pour les autres.
+Faire tourner une IA a un coût, et ce coût dépend de l'usage : plus tu fais de stations, et plus le modèle est puissant, plus ça coûte. Plutôt qu'un abonnement commun, il a été décidé que **chaque étudiant·e choisit lui-même ou elle-même le budget qu'il ou elle accorde à l'IA**. Pas de compte à créer chez nous, pas d'intermédiaire, et chacun décide si il veut investir ou non.
 
 **Deux façons de faire**
 - **Gratuit, avec Google (Gemini).** Rien à payer, pas de carte bancaire. En échange, le nombre de questions par jour est limité, et Google peut utiliser tes échanges pour améliorer ses modèles. C'est le réglage conseillé pour commencer (étapes 5 à 7).
