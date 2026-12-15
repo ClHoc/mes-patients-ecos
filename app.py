@@ -255,26 +255,6 @@ Règles :
 - duree_minutes : la durée indiquée, sinon 8.
 """
 
-PROMPT_GENERATION = """Tu es enseignant en médecine en France et tu rédiges une station d'ECOS (examen clinique objectif structuré) d'entraînement pour un étudiant du deuxième cycle. Invente une station originale, réaliste et cohérente, puis remplis la fiche structurée.
-
-Demande de l'étudiant :
-- Matière : {matiere}
-- Thème ou situation souhaitée : {theme}
-
-Règles :
-- Choisis une situation fréquente ou importante du programme du deuxième cycle (situations de départ et items de connaissances), du niveau attendu aux ECOS nationaux. Le contenu médical suit les recommandations françaises en vigueur. Dans le doute, reste sur ce qui est classique et consensuel.
-- Invente tout : ne reproduis aucune station, annale ou cas d'un livre existant. Le patient porte un nom fictif.
-- titre : court, il nomme la situation sans s'adresser à l'étudiant (exemple : « Dyspnée aiguë chez une femme de 67 ans »). specialite : la matière.
-- consigne_etudiant : ce que l'étudiant lit avant d'entrer (contexte, tâche, durée). Elle ne donne pas le diagnostic.
-- voix_patient : « femme » ou « homme », la personne qui parle à l'étudiant (le parent si le patient est un enfant).
-- discours_spontane : une ou deux phrases que le patient dit en arrivant, avec ses mots à lui.
-- infos_sur_demande : 10 à 15 informations que le patient ne donne que si on lui pose la question (thème court + réponse telle qu'il la dirait), dont les antécédents, les traitements, le mode de vie et quelques réponses négatives utiles au raisonnement.
-- comportement, questions_du_patient (1 à 3), resultats_examen_clinique (constantes et examen utiles).
-- diagnostic_attendu et 2 à 4 diagnostics_differentiels.
-- grille : 12 à 18 items observables (interrogatoire, raisonnement, annonce, communication), pour un total de 20 points. grille_generee vaut true.
-- duree_minutes : 8.
-{deja}"""
-
 PROMPT_PATIENT = """Tu es le patient standardisé (le comédien) d'une station d'ECOS, une épreuve orale où un étudiant en médecine t'interroge pour poser un diagnostic. Tu joues le rôle décrit dans la fiche ci-dessous. Ce que tu écris est lu à voix haute par une synthèse vocale.
 
 Règles du jeu :
@@ -739,7 +719,7 @@ def classer_scenarios(body: Classement, x_etudiant: Optional[str] = Header(None)
     bouges, sans_matiere = [], 0
     for p in sorted((d / "scenarios").glob("*.json")):
         s = lire(p)
-        if s.get("generee") or (s.get("dossier") and not body.tous):
+        if s.get("dossier") and not body.tous:
             continue
         m = matiere_de(s, noms)
         if not m:
@@ -756,47 +736,6 @@ def classer_scenarios(body: Classement, x_etudiant: Optional[str] = Header(None)
 
 
 DOSSIER_AUTO = "__auto__"  # à l'import : ranger dans le dossier de la matière
-DOSSIER_IA = "Stations générées par l'IA"  # les stations inventées par l'IA y sont rangées, à part
-
-
-class Generation(BaseModel):
-    matiere: str = ""  # "" = au choix de l'IA
-    theme: str = ""
-
-
-@app.get("/api/matieres")
-def lister_matieres():
-    return sorted(MATIERES, key=sans_accents)
-
-
-@app.post("/api/scenarios/generer")
-def generer_scenario(body: Generation, x_etudiant: Optional[str] = Header(None)):
-    """Fait inventer une station par l'IA. Elle est marquée « generee » et rangée dans un dossier à part."""
-    d = dossier(x_etudiant)
-    matiere, theme = nom_dossier(body.matiere), re.sub(r"\s+", " ", body.theme.strip())[:200]
-    deja = [s["titre"] for s in tous_scenarios(d) if s.get("generee")]
-    if DEMO:
-        time.sleep(2)
-        scn, usd, fourn = dict(DEMO_SCENARIO, titre=f"{theme or 'Douleur thoracique'} (station de démonstration {len(deja) + 1})",
-                               specialite=matiere or DEMO_SCENARIO["specialite"], grille_generee=True), 0.0, "demo"
-    else:
-        ia = IA()
-        consigne = PROMPT_GENERATION.format(
-            matiere=matiere or "au choix, en variant les spécialités",
-            theme=theme or "au choix",
-            deja=("- L'étudiant a déjà ces stations : choisis une situation différente.\n"
-                  + "\n".join(f"  · {x}" for x in deja[-40:]) + "\n") if deja else "")
-        try:
-            (scn, usd), _ = ia.avec_secours("correction", lambda m: ia.api.extraire([], consigne, Scenario, m, "medium"))
-        except Exception as e:  # noqa: BLE001
-            raise ia.erreur(e)
-        fourn = ia.f
-    scn.update({"id": uuid.uuid4().hex[:12], "cree_le": time.time(), "fichiers": [], "generee": True, "grille_generee": True,
-                "demande": {"matiere": matiere, "theme": theme},
-                "cout_import_usd": usd, "fournisseur_import": fourn, "dossier": DOSSIER_IA})
-    ecrire(d / "scenarios" / f"{scn['id']}.json", scn)
-    garder_dossiers(d, dossiers_vides(d) + [DOSSIER_IA])
-    return scn
 
 
 @app.post("/api/scenarios")
@@ -1017,24 +956,15 @@ class NouvelleSeance(BaseModel):
     hasard: bool = False          # tirer un scénario au sort…
     dossier: Optional[str] = None  # …dans ce dossier ("" = non classés), ou dans tous si None
     max_faites: Optional[int] = None  # …parmi les stations faites au plus ce nombre de fois (0 = jamais faites)
-    origine: Optional[str] = None  # …« importees » ou « generees » (par l'IA) seulement, ou les deux si None
 
 
-def tirer_au_sort(d: Path, dossier_choisi: Optional[str], max_faites: Optional[int] = None,
-                  origine: Optional[str] = None) -> dict:
+def tirer_au_sort(d: Path, dossier_choisi: Optional[str], max_faites: Optional[int] = None) -> dict:
     """Tire un scénario au hasard, en privilégiant ceux pratiqués le moins récemment."""
     scns = tous_scenarios(d)
-    if origine in ("importees", "generees"):
-        scns = [s for s in scns if bool(s.get("generee")) == (origine == "generees")]
-        if not scns:
-            raise HTTPException(400, "Aucune station générée par l'IA pour l'instant : crées-en une, ou change le réglage du tirage."
-                                if origine == "generees" else
-                                "Aucune station importée : importe une fiche, ou change le réglage du tirage.")
     if dossier_choisi is not None:
         scns = [s for s in scns if s.get("dossier", "") == nom_dossier(dossier_choisi)]
     if not scns:
-        raise HTTPException(400, ("Aucun scénario de ce type dans ce dossier." if origine else "Aucun scénario dans ce dossier.")
-                            if dossier_choisi is not None
+        raise HTTPException(400, "Aucun scénario dans ce dossier." if dossier_choisi is not None
                             else "Aucun scénario : importe d'abord une fiche.")
     if max_faites is not None:
         scns = [s for s in scns if s["nb_faites"] <= max_faites]
@@ -1063,7 +993,7 @@ class Fin(BaseModel):
 def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
     d = dossier(x_etudiant)
     if body.hasard:
-        scn = tirer_au_sort(d, body.dossier, body.max_faites, body.origine)
+        scn = tirer_au_sort(d, body.dossier, body.max_faites)
     else:
         scn = lire(d / "scenarios" / f"{ident_ok(body.scenario_id)}.json")
     r = reglages()
@@ -1073,14 +1003,12 @@ def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
         "id": uuid.uuid4().hex[:12], "scenario_id": scn["id"], "titre": scn["titre"],
         "debut": time.time(), "fin": None, "statut": "en_cours",
         "messages": [], "transcription": [], "couts": [], "correction": None, "hasard": body.hasard,
-        "generee": bool(scn.get("generee")),
         # L'IA et le modèle du patient restent les mêmes pendant toute la séance.
         "fournisseur": r["fournisseur"], "modele_patient": r["modeles"][r["fournisseur"]]["patient"],
     }
     ecrire(d / "seances" / f"{seance['id']}.json", seance)
     return {"id": seance["id"], "consigne": scn["consigne_etudiant"], "duree_minutes": scn["duree_minutes"],
             "titre": scn["titre"], "identite": scn["patient_identite"], "hasard": body.hasard,
-            "generee": bool(scn.get("generee")),
             "voix": voix_du_patient(scn),
             "ia": f"{nom_f(seance['fournisseur'])} · {seance['modele_patient']}"}
 
@@ -1528,7 +1456,6 @@ def carnet(x_etudiant: Optional[str] = Header(None)):
         "seances": [{
             "id": s["id"], "titre": s["titre"], "date": s["debut"],
             "dossier": rangement.get(s["scenario_id"], ""), "hasard": s.get("hasard", False),
-            "generee": bool(s.get("generee")),
             "scenario_id": s["scenario_id"], "scenario_existe": s["scenario_id"] in rangement,
             "matiere": matieres.get(s["scenario_id"], ""), "en_direct": bool(s.get("live")),
             "questions_oubliees": s["correction"].get("questions_oubliees", []),

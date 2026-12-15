@@ -187,11 +187,6 @@ Une fois à l'aise, voici ce que l'application sait faire d'autre.
 - **Plusieurs fiches d'un coup** : sélectionne-les toutes, chacune devient une station.
 - **Un recueil en un seul PDF** : choisis « un livre de plusieurs stations ». L'IA repère les stations et tu coches celles que tu veux.
 
-**Pas de fiche sous la main ? 🤖**
-- **Créer une station avec l'IA** : choisis une matière (et un thème si tu veux), l'IA invente une station complète.
-- Ces stations sont **marquées 🤖 partout** et rangées à part, dans le dossier « Stations générées par l'IA ». Aucun enseignant ne les a relues : elles peuvent contenir des erreurs. Les vraies fiches restent la référence.
-- Au **tirage au sort**, tu choisis : tes stations importées seulement, les stations 🤖 seulement, ou les deux.
-
 **Parler avec le patient**
 - **En direct** (avec Gemini) : le micro reste ouvert et le patient te répond en une seconde, comme dans une vraie consultation.
 - **Classique** (toutes les IA) : tu cliques sur « Parler », tu poses ta question, le patient répond.

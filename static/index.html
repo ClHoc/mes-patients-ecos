@@ -51,28 +51,9 @@
           <option value="2">Faites 2 fois au plus</option>
           <option value="3">Faites 3 fois au plus</option>
         </select>
-        <select id="hasard-origine" aria-label="Stations importées ou générées par l'IA">
-          <option value="importees">Mes stations importées seulement</option>
-          <option value="generees">🤖 Stations générées par l'IA seulement</option>
-          <option value="">Importées + 🤖 générées par l'IA</option>
-        </select>
         <button class="principal">🎲 Tirer une station</button>
       </form>
       <p id="hasard-etat" class="etat"></p>
-    </div>
-    <div class="carte">
-      <h2>🤖 Créer une station avec l'IA</h2>
-      <p class="aide">Pas de fiche sous la main ? L'IA invente une station complète (patient, consigne, grille). <strong>Attention : une station générée par l'IA n'a été relue par aucun enseignant et peut contenir des erreurs médicales.</strong> Elle est marquée 🤖 partout et rangée à part, dans le dossier « Stations générées par l'IA ». Les vraies fiches et les annales restent la référence.</p>
-      <form id="form-generer">
-        <label class="ranger">Matière <select id="generer-matiere"><option value="">Au choix de l'IA</option></select></label>
-        <input type="text" id="generer-theme" maxlength="200" placeholder="Thème ou situation (facultatif) : douleur abdominale, annonce d'un diagnostic…" aria-label="Thème ou situation (facultatif)">
-        <button class="principal" id="btn-generer">🤖 Générer une station</button>
-      </form>
-      <div id="generer-progression" class="progression" hidden>
-        <div class="barre" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-        <span class="pourcent"></span>
-      </div>
-      <p id="generer-etat" class="etat"></p>
     </div>
     <div class="carte">
       <h2>Ajouter un scénario</h2>
@@ -125,7 +106,7 @@
   <section id="vue-seance" class="vue" hidden>
     <div class="carte">
       <div class="ligne-titre">
-        <div><h2 id="seance-titre"></h2><p id="seance-generee" class="avis-ia" hidden>🤖 Station générée par l'IA : elle n'a été relue par aucun enseignant et peut contenir des erreurs.</p><div id="seance-ia" class="aide"></div></div>
+        <div><h2 id="seance-titre"></h2><div id="seance-ia" class="aide"></div></div>
         <div id="chrono">8:00</div>
       </div>
       <details open>
@@ -171,7 +152,6 @@
     <div class="carte">
       <div class="ligne-titre">
         <h2 id="corr-titre"></h2>
-        <p id="corr-generee" class="avis-ia" hidden>🤖 Station générée par l'IA : le scénario et la grille n'ont été relus par aucun enseignant. Vérifie les points médicaux dans tes cours.</p>
         <div id="corr-note" class="note"></div>
       </div>
       <p id="corr-diag"></p>
