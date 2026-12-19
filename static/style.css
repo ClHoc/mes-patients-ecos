@@ -175,6 +175,9 @@ body, .carte, header, button, input, select, textarea { transition: background-c
 .reflexion[hidden], .fil[hidden] { display: none; }
 .pause-reflexion { margin: 6px 0; padding: 6px 10px; border-radius: 8px; background: var(--accent-fond); color: var(--accent-texte, var(--accent)); font-weight: 600; font-size: .9rem; }
 .pause-reflexion[hidden] { display: none; }
+.avis-type { margin: 10px 0; padding: 10px 12px; border-radius: 10px; border: 2px solid var(--accent); background: var(--accent-fond); color: var(--texte); font-size: .95rem; }
+.avis-type[hidden] { display: none; }
+.badge.type { background: var(--accent-fond); color: var(--accent-texte, var(--accent)); border: 1px solid var(--accent); }
 .form-examen { margin-top: 10px; display: flex; gap: 8px; }
 .docs { display: grid; gap: 10px; margin-top: 10px; }
 .docs:empty { display: none; }

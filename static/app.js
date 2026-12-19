@@ -134,7 +134,7 @@ async function chargerScenarios() {
       const ul = det.querySelector("ul");
       for (const s of contenu) {
         const li = document.createElement("li");
-        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}${(s.documents_etudiant || []).length ? ` · 📎 ${s.documents_etudiant.length} document${s.documents_etudiant.length > 1 ? "s" : ""} d'examen` : ""}</div></div>
+        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${TYPES_STATION[s.type_station] ? `<span class="badge type">${TYPES_STATION[s.type_station].badge}</span>` : ""} ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}${(s.documents_etudiant || []).length ? ` · 📎 ${s.documents_etudiant.length} document${s.documents_etudiant.length > 1 ? "s" : ""} d'examen` : ""}</div></div>
           <div class="actions"><button class="principal">Lancer</button><select title="Ranger dans un dossier" aria-label="Dossier">${optionsDossiers(dossiers, s.dossier || "")}</select><button title="Supprimer">🗑</button></div>`;
         const [lancer, suppr] = li.querySelectorAll("button");
         lancer.onclick = () => lancerSeance(s.id);
@@ -588,6 +588,12 @@ function moteurReco() {
 // Enregistre le micro et s'arrête seul après 1 s de silence. surFin(blob ou null).
 // Renvoie { finir(envoyer) } pour arrêter à la main.
 // Temps de silence qui marque la fin d'une question (réglable) ; parDefaut si « Automatique ».
+// Station sans comédien (exposé à l'examinateur, ou geste sur mannequin) : personne ne répond à l'étudiant.
+const sansPatient = () => !!seance && !!seance.type_station && seance.type_station !== "patient";
+const TYPES_STATION = {
+  sans_patient: { badge: "🎙 Sans patient", avis: "<strong>🎙 Station sans patient.</strong> Ici, pas de comédien : personne ne te répondra. Expose ton analyse à voix haute, comme devant l'examinateur. Tout ce que tu dis est enregistré et mis par écrit ; à la fin, tu reçois ta note et un retour sur ton oral." },
+  mannequin: { badge: "🩺 Mannequin", avis: "<strong>🩺 Station avec mannequin.</strong> Ici, pas de comédien : personne ne te répondra. Fais comme si le mannequin était devant toi et décris à voix haute chaque geste, dans l'ordre. Tout ce que tu dis est enregistré et mis par écrit ; à la fin, tu reçois ta note et un retour sur ton oral. L'application n'entend que ta voix : elle ne peut pas juger le geste lui-même." },
+};
 const silenceMs = (parDefaut) => { const v = parseFloat(localStorage.getItem("ecos_silence")); return v > 0 ? v * 1000 : parDefaut; };
 // Touche de réflexion : tant qu'elle est maintenue, la question ne part pas (l'étudiant peut se taire pour réfléchir).
 let reflexion = false, choixTouche = false;
@@ -632,7 +638,7 @@ majTouche();
 function ecouterPourIA(flux, zone, surFin, attenteMax = 20000) {
   const enreg = new MediaRecorder(flux), morceaux = [];
   enreg.ondataavailable = (e) => e.data.size && morceaux.push(e.data);
-  const debut = Date.now(), pause = silenceMs(1000);
+  const debut = Date.now(), pause = silenceMs(sansPatient() ? 2500 : 1000);  // exposé : on laisse respirer entre deux phrases
   let bruit = -45, parle = false, dernierSon = 0, fini = false, arret = null, attente = debut;
   const finir = (envoyer) => {
     if (fini) return;
@@ -693,7 +699,7 @@ function majMicro() {
     return;
   }
   b.classList.toggle("actif", ecoute);
-  b.textContent = ecoute ? "⏹ J'ai fini" : transcription ? "… transcription" : enAttente ? "… le patient répond" : "🎤 Parler";
+  b.textContent = ecoute ? "⏹ J'ai fini" : transcription ? "… transcription" : enAttente ? (sansPatient() ? "… mise par écrit" : "… le patient répond") : "🎤 Parler";
   b.disabled = enAttente || transcription;
 }
 let ecouteIA = null, transcription = false;
@@ -739,7 +745,7 @@ async function demarrerEcoute() {
     $("#interim").textContent = texteFinal + interim;
     clearTimeout(silence);
     // silence = fin de la question (le navigateur met environ 0,8 s à rendre le texte), sauf touche de réflexion maintenue
-    silence = setTimeout(function fin() { if (reflexion) silence = setTimeout(fin, 300); else if (reco) reco.stop(); }, silenceMs(1000) + 800);
+    silence = setTimeout(function fin() { if (reflexion) silence = setTimeout(fin, 300); else if (reco) reco.stop(); }, silenceMs(sansPatient() ? 2500 : 1000) + 800);
   };
   reco.onerror = (e) => {
     if (e.error !== "aborted") etat("#micro-aide", messageMicro(e.error), true);
@@ -861,12 +867,18 @@ async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
   etat("#examen-etat", "");
   majReflexion(false);
   releverDocuments();
-  $("#seance-ia").textContent = "Patient joué par " + seance.ia;
+  const sp = sansPatient();
+  $("#seance-type").hidden = !sp;
+  $("#seance-type").innerHTML = sp ? TYPES_STATION[seance.type_station].avis : "";
+  $("#seance-ia").textContent = sp ? "Sans patient : personne ne te répond" : "Patient joué par " + seance.ia;
+  $("#texte").placeholder = sp ? "…ou écris ce que tu dirais" : "…ou tape ta question";
   $("#fil").innerHTML = "";
   $("#conclusion").value = "";
   $("#cout-seance").textContent = "";
   etat("#fin-etat", "");
-  etat("#micro-aide", moteurReco() ? "Lis la consigne, puis clique sur « Parler » et commence la consultation. Une courte pause envoie ta phrase." : $("#micro-aide").textContent);
+  etat("#micro-aide", !moteurReco() ? $("#micro-aide").textContent
+    : sp ? "Lis la consigne, puis clique sur « Parler » et expose ton analyse. Après une pause, ce que tu as dit est mis par écrit et le micro se rouvre."
+    : "Lis la consigne, puis clique sur « Parler » et commence la consultation. Une courte pause envoie ta phrase.");
   montrer("seance");
   // chrono
   const fin = Date.now() + seance.duree_minutes * 60000;
@@ -880,7 +892,7 @@ async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
   chronoTimer = setInterval(tic, 1000);
   majMicro();
   live.essais = 0;
-  if (modeLive()) demarrerLive();
+  if (modeLive() && !sp) demarrerLive();
 }
 
 function quitterSeance() {
@@ -900,7 +912,7 @@ async function envoyer(texte, enregistrement) {
   const bq = bulle("etudiant", texte || "🎤 …");
   const b = bulle("patient", "");
   b.innerHTML = '<span class="points"><i></i><i></i><i></i></span>';
-  $("#reflexion").hidden = !$("#fil").hidden;  // transcription masquée : l'animation s'affiche à part
+  $("#reflexion").hidden = !$("#fil").hidden || sansPatient();  // transcription masquée : l'animation s'affiche à part
   let tout = "", dit = 0;
   try {
     let r;
@@ -938,7 +950,8 @@ async function envoyer(texte, enregistrement) {
       if (m.erreur) throw new Error(m.erreur);
       if (m.cout) $("#cout-seance").textContent = "Coût de la séance : " + coutTxt(m.cout);
       if (m.documents) releverDocuments();
-      $("#seance-ia").textContent = "Patient joué par " + seance.ia +
+      if (m.sans_reponse) b.remove();  // station sans patient : personne ne répond
+      else $("#seance-ia").textContent = "Patient joué par " + seance.ia +
         (m.secours ? ` — modèle surchargé, réponse de secours par ${m.secours}` : "");
     }
   } catch (err) {

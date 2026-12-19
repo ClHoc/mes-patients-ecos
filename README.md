@@ -221,7 +221,13 @@ Une fois à l'aise, voici ce que l'application sait faire d'autre.
 **Les examens et les images de la station 📎**
 - Si ta fiche contient un ECG, une radio, une photo ou des résultats de biologie destinés à l'étudiant, l'application les repère à l'import.
 - Pendant la station, écris l'examen que tu demandes (« ECG », « prise de sang »…) : s'il est prévu dans la station, il s'affiche. Sinon, on te le dit, comme le ferait l'examinateur.
+- Si la fiche prévoit qu'un document est remis **après un certain temps** ou **après une question précise**, il arrive tout seul au bon moment.
 - Les stations importées avant cette version n'ont pas leurs documents : réimporte la fiche pour les avoir.
+
+**Les stations sans comédien 🎙️🩺**
+- Certaines stations n'ont pas de patient : tu exposes ton analyse à l'examinateur, ou tu fais un geste sur un mannequin. L'application le repère à l'import et te le dit clairement au début de la station.
+- Personne ne te répond : tu parles, tout est enregistré et mis par écrit, puis tu reçois ta note et un retour sur ton oral (plan, clarté, vocabulaire, gestion du temps).
+- Avec un mannequin, l'application n'entend que ta voix : décris tes gestes à voix haute, elle ne peut pas juger le geste lui-même.
 
 Tu choisis le mode dans **Réglages**. Tu y trouves aussi le test du micro, s'il ne marche pas du premier coup.
 

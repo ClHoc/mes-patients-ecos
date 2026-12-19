@@ -226,6 +226,7 @@ class Scenario(BaseModel):
     grille: List[ItemGrille]
     grille_generee: bool
     documents_etudiant: List[DocEtudiant] = []
+    type_station: str = "patient"  # « patient » (comédien à interroger), « sans_patient » ou « mannequin »
 
 
 class ItemCorrige(BaseModel):
@@ -255,6 +256,7 @@ class Correction(BaseModel):
 PROMPT_IMPORT = """Voici un scénario d'ECOS (examen clinique objectif structuré) déposé par un étudiant en médecine : fiche du patient standardisé, consigne et/ou grille d'évaluation, éventuellement en plusieurs pages ou photos.
 
 Remplis la fiche structurée à partir de ce document :
+- type_station : « patient » s'il y a un patient standardisé (un comédien) que l'étudiant interroge ou à qui il parle. « sans_patient » si la station se fait sans comédien : l'étudiant expose seul son analyse à l'examinateur (interprétation d'un examen ou d'un dossier, présentation orale, rédaction d'une ordonnance commentée…). « mannequin » si l'étudiant doit faire un geste ou un examen clinique sur un mannequin ou un simulateur, en le commentant. Dans le doute : « patient ». Sans patient, écris « non précisé » dans les rubriques du patient.
 - voix_patient : « femme » ou « homme » : le sexe de la personne qui parle à l'étudiant (le patient, ou le parent ou l'accompagnant quand le patient est un enfant ou ne peut pas parler). Si le document ne le dit pas, choisis le plus vraisemblable.
 - consigne_etudiant : la consigne lue par l'étudiant avant d'entrer (contexte, tâche demandée).
 - discours_spontane : ce que le patient dit de lui-même en début de consultation.
@@ -333,6 +335,22 @@ def fiche_patient(scn: dict) -> str:
         scn["diagnostic_attendu"] + "  (À NE JAMAIS RÉVÉLER : sert seulement à rester cohérent.)"
     )
     return json.dumps(fiche, ensure_ascii=False, indent=1, sort_keys=True)
+
+
+def type_station(scn: dict) -> str:
+    """« patient », « sans_patient » ou « mannequin ». Les stations importées avant la 1.14 ont toutes un patient."""
+    t = sans_accents(str(scn.get("type_station", "")))
+    return "mannequin" if "mannequin" in t else "sans_patient" if "sans" in t else "patient"
+
+
+CORRECTION_SANS_PATIENT = {
+    "sans_patient": """
+ATTENTION : cette station se fait SANS patient. L'étudiant expose seul, à voix haute, son analyse à l'examinateur ; personne ne lui répond. La transcription ne contient donc que ses paroles. Évalue son exposé avec la grille. Dans « communication », fais un retour sur son oral : plan et structure, clarté, précision du vocabulaire médical, hésitations ou répétitions, gestion du temps, conclusion. « questions_oubliees » liste ici les éléments importants qu'il n'a pas abordés.
+""",
+    "mannequin": """
+ATTENTION : cette station se fait sur un MANNEQUIN, sans patient. L'étudiant réalise un geste ou un examen clinique en le décrivant à voix haute ; personne ne lui répond. Tu ne vois pas ses gestes : évalue uniquement ce qu'il dit faire, dans l'ordre où il le dit, et précise dans la synthèse que la qualité réelle du geste ne peut pas être jugée ici. Dans « communication », fais un retour sur son oral : annonce des étapes, ordre logique, clarté, vocabulaire, gestion du temps. « questions_oubliees » liste ici les étapes ou vérifications qu'il n'a pas mentionnées.
+""",
+}
 
 
 def transcription_txt(seance: dict) -> str:
@@ -653,6 +671,7 @@ def garder_documents(scn: dict, pieces: list, d: Path) -> None:
         if doc["image"] or str(doc.get("contenu", "")).strip():
             docs.append(doc)
     scn["documents_etudiant"] = docs[:12]
+    scn["type_station"] = type_station(scn)
 
 
 MOTS_VAGUES = {"examen", "examens", "resultat", "resultats", "bilan", "demande", "voir", "faire", "avoir", "avec", "pour",
@@ -1190,7 +1209,7 @@ def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
     ecrire(d / "seances" / f"{seance['id']}.json", seance)
     return {"id": seance["id"], "consigne": scn["consigne_etudiant"], "duree_minutes": scn["duree_minutes"],
             "titre": scn["titre"], "identite": scn["patient_identite"], "hasard": body.hasard,
-            "voix": voix_du_patient(scn),
+            "voix": voix_du_patient(scn), "type_station": type_station(scn),
             "documents": [vue_document(n, doc) for n, doc in enumerate(scn.get("documents_etudiant") or [], 1)
                           if doc.get("moment") == "debut"],
             "ia": f"{nom_f(seance['fournisseur'])} · {seance['modele_patient']}"}
@@ -1369,6 +1388,31 @@ def un_tour(seance_id: str, x_etudiant: Optional[str], texte: str, wav: Optional
     # Gemini écoute l'enregistrement et répond dans le même appel ; les autres IA transcrivent d'abord.
     direct = bool(wav) and ia is not None and ia.f == "gemini"
 
+    if type_station(scn) != "patient":
+        # Station sans comédien : personne ne répond. On met par écrit ce que l'étudiant vient de dire et on le garde.
+        def expose():
+            dit = texte
+            if wav:
+                try:
+                    dit = "Je commence par décrire le tracé, puis je donne mon interprétation." if DEMO else ia.api.transcrire(
+                        wav, F.FOURNISSEURS[ia.f].get("secours", []) + [ia.modeles["patient"]], contexte=scn.get("titre", ""))
+                except Exception as e:  # noqa: BLE001
+                    yield SEP + json.dumps({"erreur": ia.erreur(e).detail})
+                    return
+                dit = (dit or "").strip()
+                if not dit:
+                    yield SEP + json.dumps({"erreur": PAS_COMPRIS})
+                    return
+                yield SEP_QUESTION + dit + SEP_QUESTION
+            garder_ce_qui_est_arrive(seance, chemin, n0)
+            seance["transcription"].append({"role": "etudiant", "texte": dit, "t": t})
+            seance["couts"].append({"type": "expose", "usd": 0.0 if DEMO or not wav else None})
+            nouveaux = documents_apres_question(seance, scn, dit)
+            ecrire(chemin, seance)
+            yield SEP + json.dumps({"cout": somme(seance["couts"]), "documents": bool(nouveaux), "sans_reponse": True})
+
+        return StreamingResponse(expose(), media_type="text/plain; charset=utf-8")
+
     def flux():
         nonlocal texte
         texte_patient, fin = "", F.FinPatient(usd=0.0)
@@ -1493,7 +1537,7 @@ async def seance_live(ws: WebSocket, seance_id: str):
     except (HTTPException, OSError, ValueError, KeyError, asyncio.TimeoutError):
         return await refuser("Séance introuvable.")
     cle = reglages()["cles"].get("gemini")
-    if DEMO or not cle or seance["statut"] != "en_cours":
+    if DEMO or not cle or seance["statut"] != "en_cours" or type_station(scn) != "patient":
         return await refuser("La conversation en direct n'est pas disponible pour cette séance.")
 
     systeme = PROMPT_PATIENT + fiche_patient(scn) + REGLES_ORAL
@@ -1645,7 +1689,7 @@ def terminer(seance_id: str, body: Fin, x_etudiant: Optional[str] = Header(None)
         usd, f = 0.0, "demo"
     else:
         contenu = (
-            PROMPT_CORRECTION
+            PROMPT_CORRECTION + CORRECTION_SANS_PATIENT.get(type_station(scn), "")
             + "\n\nSCÉNARIO :\n" + json.dumps({k: v for k, v in scn.items() if k not in ("id", "cree_le", "fichiers", "cout_import_usd", "fournisseur_import")},
                                               ensure_ascii=False, indent=1)
             + f"\n\nDURÉE DE LA SÉANCE : {duree // 60} min {duree % 60:02d} s (prévue : {scn['duree_minutes']} min)"
