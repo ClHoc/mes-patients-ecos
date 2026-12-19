@@ -215,6 +215,14 @@ Une fois à l'aise, voici ce que l'application sait faire d'autre.
 - **En direct** (avec Gemini) : le micro reste ouvert et le patient te répond en une seconde, comme dans une vraie consultation.
 - **Classique** (toutes les IA) : tu cliques sur « Parler », tu poses ta question, le patient répond.
 
+- **Le temps de silence** avant que ta question parte est réglable (de 0,5 à 5 secondes) dans **Réglages > Micro et son**.
+- **Besoin de réfléchir ?** Maintiens la touche de réflexion (Ctrl gauche par défaut, à changer dans les Réglages) : rien n'est envoyé tant que tu ne la relâches pas.
+
+**Les examens et les images de la station 📎**
+- Si ta fiche contient un ECG, une radio, une photo ou des résultats de biologie destinés à l'étudiant, l'application les repère à l'import.
+- Pendant la station, écris l'examen que tu demandes (« ECG », « prise de sang »…) : s'il est prévu dans la station, il s'affiche. Sinon, on te le dit, comme le ferait l'examinateur.
+- Les stations importées avant cette version n'ont pas leurs documents : réimporte la fiche pour les avoir.
+
 Tu choisis le mode dans **Réglages**. Tu y trouves aussi le test du micro, s'il ne marche pas du premier coup.
 
 **Ranger et tirer au sort**

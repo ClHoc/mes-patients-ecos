@@ -13,6 +13,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -194,6 +195,16 @@ class ItemGrille(BaseModel):
     points: float
 
 
+class DocEtudiant(BaseModel):
+    titre: str             # neutre : « ECG », « Radiographie du thorax »
+    mots_cles: List[str]   # mots qu'un étudiant emploierait pour le demander
+    moment: str            # « debut » (fourni avec la consigne) ou « sur_demande »
+    contenu: str           # texte que l'étudiant doit lire (valeurs, compte rendu) ; "" si c'est seulement une image
+    piece: int             # numéro du document déposé où se trouve l'image ; 0 s'il n'y a pas d'image
+    page: int              # page de ce document (PDF) ; 0 sinon
+    page_entiere: bool     # toute la page est pour l'étudiant (sinon on ne garde que l'image)
+
+
 class Scenario(BaseModel):
     titre: str
     specialite: str
@@ -211,6 +222,7 @@ class Scenario(BaseModel):
     diagnostics_differentiels: List[str]
     grille: List[ItemGrille]
     grille_generee: bool
+    documents_etudiant: List[DocEtudiant] = []
 
 
 class ItemCorrige(BaseModel):
@@ -248,9 +260,17 @@ Remplis la fiche structurée à partir de ce document :
 - questions_du_patient : les questions que le patient doit poser à l'étudiant.
 - resultats_examen_clinique : ce qu'on communique à l'étudiant s'il examine le patient.
 - grille : les items de la grille d'évaluation avec leurs points.
+- documents_etudiant : les documents que l'étudiant est censé voir ou recevoir pendant la station : ECG, radiographie, scanner, photo d'une lésion, résultats de biologie, bandelette urinaire, ordonnance, courrier… N'y mets ni la fiche du patient, ni la grille, ni les réponses attendues. Liste vide s'il n'y en a pas. Pour chacun :
+  · titre : neutre, il nomme le document sans l'interpréter (« ECG », « Radiographie du thorax de face », « Bilan sanguin »).
+  · mots_cles : les mots qu'un étudiant emploierait pour le demander, synonymes et abréviations compris (« ecg », « électrocardiogramme »).
+  · moment : « debut » s'il est remis avec la consigne, « sur_demande » s'il n'est donné que si l'étudiant le demande. Dans le doute : « sur_demande ».
+  · contenu : le texte que l'étudiant doit lire (valeurs de biologie, compte rendu tel qu'il est écrit), recopié fidèlement, sans interprétation ni diagnostic ajouté. Vide si le document est seulement une image.
+  · piece et page : seulement si le document est une image (tracé, cliché, photo, tableau scanné) : le numéro du document déposé (« Document n°… ») et la page où elle se trouve. Si c'est un texte que tu as recopié dans contenu, mets 0 et 0. Pour une photo déposée seule, page vaut 0.
+  · page_entiere : true si toute cette page est destinée à l'étudiant ; false si elle contient aussi autre chose (fiche du patient, grille, corrigé).
 
 Règles :
 - Reprends fidèlement le contenu clinique du document. N'invente aucun symptôme, antécédent ou résultat. Si une rubrique n'est pas renseignée, écris « non précisé » (ou une liste vide).
+- N'invente aucun document pour l'étudiant : seulement ceux qui figurent dans ce qui a été déposé.
 - Seule exception : si le document ne contient pas de grille, propose une grille raisonnable pour ce type de station (10 à 20 items) et mets grille_generee à true. Sinon grille_generee vaut false.
 - duree_minutes : la durée indiquée, sinon 8.
 """
@@ -281,6 +301,8 @@ PROMPT_CORRECTION = """Tu es examinateur d'ECOS. Voici le scénario d'une statio
 - notions_a_reviser : notions de cours précises à revoir (pas de généralités).
 - synthese : 3 à 5 phrases d'encouragement et de conseils concrets, en tutoyant l'étudiant.
 
+Les lignes « DOCUMENT REMIS À L'ÉTUDIANT » de la transcription indiquent les examens qu'il a demandés et reçus : tiens-en compte pour les items qui portent sur la demande ou l'interprétation d'examens.
+
 Sois exigeant mais juste, comme un vrai jury. Ce retour sert à l'entraînement et ne remplace pas une correction officielle.
 """
 
@@ -309,7 +331,7 @@ def fiche_patient(scn: dict) -> str:
 def transcription_txt(seance: dict) -> str:
     lignes = []
     for t in seance["transcription"]:
-        qui = "ÉTUDIANT" if t["role"] == "etudiant" else "PATIENT"
+        qui = {"etudiant": "ÉTUDIANT", "document": "DOCUMENT REMIS À L'ÉTUDIANT"}.get(t["role"], "PATIENT")
         lignes.append(f"[{t['t']:>4}s] {qui} : {t['texte']}")
     return "\n".join(lignes) or "(séance vide)"
 
@@ -340,6 +362,13 @@ DEMO_SCENARIO = {
     "resultats_examen_clinique": "TA 160/95, FC 98, auscultation normale, pas de souffle, pouls périphériques présents et symétriques.",
     "diagnostic_attendu": "Syndrome coronarien aigu (infarctus du myocarde probable)",
     "diagnostics_differentiels": ["Dissection aortique", "Embolie pulmonaire", "Péricardite"],
+    "documents_etudiant": [
+        {"titre": "ECG", "mots_cles": ["ecg", "électrocardiogramme"], "moment": "sur_demande", "piece": 0, "page": 0, "page_entiere": False,
+         "contenu": "Rythme sinusal à 98/min. Sus-décalage du segment ST de 3 mm en V2, V3 et V4. Pas de bloc de branche."},
+        {"titre": "Bilan sanguin", "mots_cles": ["biologie", "prise de sang", "troponine", "bilan sanguin"], "moment": "sur_demande",
+         "piece": 0, "page": 0, "page_entiere": False,
+         "contenu": "Troponine T hypersensible : 250 ng/L (normale < 14). Créatinine : 82 µmol/L. Hémoglobine : 14,2 g/dL."},
+    ],
     "grille": [
         {"critere": "Se présente et vérifie l'identité", "points": 1},
         {"critere": "Caractérise la douleur (début, type, durée)", "points": 2},
@@ -537,6 +566,92 @@ def tester_cle(fournisseur: str):
 
 # ---- Scénarios -----------------------------------------------------------
 TYPES_IMAGE = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+
+def images_du_word(data: bytes, nom: str) -> list:
+    """Images contenues dans un fichier Word (ECG, radio…), pour que l'IA les voie et qu'on puisse les montrer."""
+    import docx
+    pieces = []
+    try:
+        for part in docx.Document(io.BytesIO(data)).part.related_parts.values():
+            ct = getattr(part, "content_type", "")
+            if ct in TYPES_IMAGE and len(part.blob) > 8000 and len(pieces) < 8:
+                pieces.append(F.Piece("image", donnees=part.blob, media_type=ct, nom=f"image {len(pieces) + 1} de {nom}"))
+    except Exception:  # noqa: BLE001  (le texte suffit pour importer)
+        pass
+    return pieces
+
+
+def image_du_document(doc: dict, pieces: list):
+    """(octets, extension) de l'image à montrer à l'étudiant pour ce document, ou None."""
+    import pymupdf
+    no = int(doc.get("piece") or 0)
+    if not 1 <= no <= len(pieces):
+        return None
+    p = pieces[no - 1]
+    if p.type == "image":
+        return p.donnees, {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(p.media_type, "png")
+    if p.type != "pdf":
+        return None
+    pdf = pymupdf.open(stream=p.donnees, filetype="pdf")
+    n = int(doc.get("page") or 0) or (1 if len(pdf) == 1 else 0)
+    if not 1 <= n <= len(pdf):
+        return None
+    page = pdf[n - 1]
+    if doc.get("page_entiere"):
+        return page.get_pixmap(dpi=120).tobytes("png"), "png"
+    if str(doc.get("contenu", "")).strip():
+        return None  # résultat déjà recopié en texte : une image voisine sur la page n'a sans doute rien à voir
+    rects = F.rects_images(page)
+    if not rects:
+        return None
+    zone = rects[0]
+    for r in rects[1:]:
+        zone |= r
+    # Page scannée (une seule image qui couvre tout) avec autre chose que le document : on ne la montre pas,
+    # elle pourrait contenir la grille ou le corrigé.
+    if zone.get_area() > 0.85 * page.rect.get_area():
+        return None
+    return page.get_pixmap(dpi=150, clip=(zone + (-6, -6, 6, 6)) & page.rect).tobytes("png"), "png"
+
+
+def garder_documents(scn: dict, pieces: list, d: Path) -> None:
+    """Après l'import : range les images des documents de l'étudiant à côté du scénario."""
+    docs = []
+    for doc in scn.get("documents_etudiant") or []:
+        doc = dict(doc, image="", moment="debut" if sans_accents(str(doc.get("moment", ""))).startswith("deb") else "sur_demande")
+        try:
+            vu = image_du_document(doc, pieces)
+        except Exception:  # noqa: BLE001
+            vu = None
+        if vu and len(vu[0]) < 12_000_000:
+            doc["image"] = f"{len(docs) + 1}.{vu[1]}"
+            (d / "scenarios" / f"{scn['id']}_docs").mkdir(parents=True, exist_ok=True)
+            (d / "scenarios" / f"{scn['id']}_docs" / doc["image"]).write_bytes(vu[0])
+        if doc["image"] or str(doc.get("contenu", "")).strip():
+            docs.append(doc)
+    scn["documents_etudiant"] = docs[:12]
+
+
+MOTS_VAGUES = {"examen", "examens", "resultat", "resultats", "bilan", "demande", "voir", "faire", "avoir", "avec", "pour",
+               "vous", "puis", "peux", "veux", "voudrais", "aimerais", "complementaire", "complementaires", "document"}
+
+
+def documents_demandes(scn: dict, demande: str) -> list:
+    """Numéros (à partir de 1) des documents de la station qui correspondent à ce que l'étudiant demande."""
+    q = sans_accents(demande)
+    mots_q = set(re.findall(r"[a-z0-9]{3,}", q)) - MOTS_VAGUES
+    trouves = []
+    for n, doc in enumerate(scn.get("documents_etudiant") or [], 1):
+        cles = [sans_accents(c).strip() for c in [doc.get("titre", "")] + list(doc.get("mots_cles") or [])]
+        mots = set(re.findall(r"[a-z0-9]{3,}", " ".join(cles))) - MOTS_VAGUES
+        if any(len(c) >= 3 and re.search(rf"\b{re.escape(c)}\b", q) for c in cles) or mots_q & mots:
+            trouves.append(n)
+    return trouves
+
+
+def vue_document(n: int, doc: dict) -> dict:
+    return {"n": n, "titre": doc.get("titre", ""), "contenu": doc.get("contenu", ""), "image": bool(doc.get("image"))}
 
 
 def piece_depuis_fichier(f: UploadFile, data: bytes) -> F.Piece:
@@ -754,8 +869,11 @@ async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cibl
         try:
             pieces = []
             for i, (f, data) in enumerate(contenus, 1):
-                pieces.append(piece_depuis_fichier(f, data))
-                if pieces[-1].type == "pdf" and (n := pages_pdf(data)) > 40:
+                piece = piece_depuis_fichier(f, data)
+                pieces.append(piece)
+                if (f.filename or "").lower().endswith(".docx"):
+                    pieces += images_du_word(data, f.filename)
+                if piece.type == "pdf" and (n := pages_pdf(data)) > 40:
                     raise HTTPException(400, f"{f.filename} fait {n} pages : c'est sans doute un recueil de plusieurs stations. "
                                              "Choisis « un livre de plusieurs stations » dans le menu à côté du fichier.")
                 yield ligne({"etape": "lecture", "fait": i, "total": len(contenus), "fichier": f.filename})
@@ -773,6 +891,7 @@ async def importer_scenario(fichiers: List[UploadFile] = File(...), dossier_cibl
             ou = matiere_de(scn, [x["nom"] for x in liste_dossiers(d)]) if cible == DOSSIER_AUTO else cible
             scn.update({"id": uuid.uuid4().hex[:12], "cree_le": time.time(), "fichiers": [f.filename for f, _ in contenus],
                         "cout_import_usd": usd, "fournisseur_import": fourn, "dossier": ou})
+            garder_documents(scn, pieces, d)
             ecrire(d / "scenarios" / f"{scn['id']}.json", scn)
             if ou:
                 garder_dossiers(d, dossiers_vides(d) + [ou])
@@ -908,6 +1027,7 @@ def importer_station_du_livre(livre: str, body: StationDuLivre, x_etudiant: Opti
         extrait.insert_pdf(src, from_page=debut - 1, to_page=fin - 1)
         data = extrait.tobytes()
     origine = f"{body.nom_livre or 'livre'}, pages {debut} à {fin}"
+    pieces_livre = [F.Piece("pdf", donnees=data, media_type="application/pdf", nom=origine)]
     if DEMO:
         time.sleep(1)
         scn, usd, fourn = dict(DEMO_SCENARIO, titre=body.titre or DEMO_SCENARIO["titre"]), 0.0, "demo"
@@ -917,13 +1037,14 @@ def importer_station_du_livre(livre: str, body: StationDuLivre, x_etudiant: Opti
                                     f"début de la suivante. Ne retiens que la station « {body.titre} »." if body.titre else "")
         try:
             (scn, usd), _ = ia.avec_secours("correction", lambda m: ia.api.extraire(
-                [F.Piece("pdf", donnees=data, media_type="application/pdf", nom=origine)], consigne, Scenario, m, "medium"))
+                pieces_livre, consigne, Scenario, m, "medium"))
         except Exception as e:  # noqa: BLE001
             raise ia.erreur(e)
         fourn = ia.f
     ou = matiere_de(scn, [x["nom"] for x in liste_dossiers(d)]) if cible == DOSSIER_AUTO else cible
     scn.update({"id": uuid.uuid4().hex[:12], "cree_le": time.time(), "fichiers": [origine],
                 "cout_import_usd": usd, "fournisseur_import": fourn, "dossier": ou})
+    garder_documents(scn, pieces_livre, d)
     ecrire(d / "scenarios" / f"{scn['id']}.json", scn)
     if ou:
         garder_dossiers(d, dossiers_vides(d) + [ou])
@@ -947,6 +1068,7 @@ def supprimer_scenario(sid: str, x_etudiant: Optional[str] = Header(None)):
     p = dossier(x_etudiant) / "scenarios" / f"{ident_ok(sid)}.json"
     if p.exists():
         p.unlink()
+    shutil.rmtree(p.with_name(p.stem + "_docs"), ignore_errors=True)
     return {"ok": True}
 
 
@@ -1010,7 +1132,54 @@ def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
     return {"id": seance["id"], "consigne": scn["consigne_etudiant"], "duree_minutes": scn["duree_minutes"],
             "titre": scn["titre"], "identite": scn["patient_identite"], "hasard": body.hasard,
             "voix": voix_du_patient(scn),
+            "documents": [vue_document(n, doc) for n, doc in enumerate(scn.get("documents_etudiant") or [], 1)
+                          if doc.get("moment") == "debut"],
             "ia": f"{nom_f(seance['fournisseur'])} · {seance['modele_patient']}"}
+
+
+class DemandeExamen(BaseModel):
+    demande: str
+
+
+@app.post("/api/seances/{seance_id}/examen")
+def demander_examen(seance_id: str, body: DemandeExamen, x_etudiant: Optional[str] = Header(None)):
+    """L'étudiant demande un examen ou un document : on lui remet ceux de la station qui correspondent.
+    La demande est notée dans la transcription, pour la correction."""
+    d = dossier(x_etudiant)
+    chemin = d / "seances" / f"{ident_ok(seance_id)}.json"
+    seance = lire(chemin)
+    if seance["statut"] != "en_cours":
+        raise HTTPException(400, "Cette séance est terminée.")
+    demande = re.sub(r"\s+", " ", body.demande.strip())[:120]
+    if len(demande) < 2:
+        raise HTTPException(400, "Écris l'examen que tu demandes.")
+    scn = lire(d / "scenarios" / f"{seance['scenario_id']}.json")
+    docs = scn.get("documents_etudiant") or []
+    numeros = documents_demandes(scn, demande)
+    t = int(time.time() - seance["debut"])
+    seance["transcription"].append({"role": "etudiant", "texte": f"[Demande un examen : {demande}]", "t": t})
+    if numeros:
+        seance["transcription"].append({"role": "document", "t": t, "texte": " ; ".join(
+            docs[n - 1]["titre"] + (" : " + docs[n - 1]["contenu"] if docs[n - 1].get("contenu") else " (image)") for n in numeros)})
+    else:
+        seance["transcription"].append({"role": "document", "texte": "aucun : cet examen n'est pas prévu dans la station", "t": t})
+    seance["documents_remis"] = sorted(set(seance.get("documents_remis", [])) | set(numeros))
+    ecrire(chemin, seance)
+    return {"demande": demande, "documents": [vue_document(n, docs[n - 1]) for n in numeros]}
+
+
+@app.get("/api/seances/{seance_id}/document/{n}")
+def image_document(seance_id: str, n: int, x_etudiant: Optional[str] = Header(None)):
+    """Image d'un document de la station : seulement ceux fournis au début ou déjà remis pendant la séance."""
+    d = dossier(x_etudiant)
+    seance = lire(d / "seances" / f"{ident_ok(seance_id)}.json")
+    scn = lire(d / "scenarios" / f"{seance['scenario_id']}.json")
+    docs = scn.get("documents_etudiant") or []
+    if not 1 <= n <= len(docs) or not docs[n - 1].get("image"):
+        raise HTTPException(404, "Document introuvable.")
+    if docs[n - 1].get("moment") != "debut" and n not in seance.get("documents_remis", []):
+        raise HTTPException(403, "Ce document n'a pas encore été remis.")
+    return FileResponse(d / "scenarios" / f"{scn['id']}_docs" / docs[n - 1]["image"])
 
 
 def voix_du_patient(scn: dict) -> str:
@@ -1232,6 +1401,10 @@ async def seance_live(ws: WebSocket, seance_id: str):
         # Premier message de la page : qui parle, et avec quelle voix le patient doit répondre.
         bonjour = json.loads(await asyncio.wait_for(ws.receive_text(), 10))
         etudiant, voix = str(bonjour.get("etudiant", "")), str(bonjour.get("voix", ""))
+        try:  # temps de silence avant que le patient réponde (réglable par l'étudiant)
+            silence_ms = min(5000, max(300, int(bonjour.get("silence_ms") or 500)))
+        except (TypeError, ValueError):
+            silence_ms = 500
         d = dossier(etudiant)
         chemin = d / "seances" / f"{ident_ok(seance_id)}.json"
         seance = lire(chemin)
@@ -1260,8 +1433,8 @@ async def seance_live(ws: WebSocket, seance_id: str):
                     "languageCode": "fr-FR", "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": nom_voix}}}},
                 "systemInstruction": {"parts": [{"text": systeme}]},
                 "inputAudioTranscription": {}, "outputAudioTranscription": {},
-                # Le patient répond après une demi-seconde de silence.
-                "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 500, "prefixPaddingMs": 200}},
+                # Le patient répond après ce temps de silence (une demi-seconde si l'étudiant n'a rien réglé).
+                "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": silence_ms, "prefixPaddingMs": 200}},
             }}))
             if "setupComplete" in json.loads(await asyncio.wait_for(g.recv(), 8)):
                 break

@@ -112,12 +112,14 @@
       <details open>
         <summary>Consigne</summary>
         <p id="seance-consigne"></p>
+        <div id="docs-debut" class="docs"></div>
       </details>
     </div>
     <div class="carte">
       <button type="button" id="btn-transcription" class="replier" aria-expanded="true">▾ Transcription</button>
       <div id="fil" class="fil"></div>
       <div id="reflexion" class="reflexion" hidden>Le patient réfléchit <span class="points"><i></i><i></i><i></i></span></div>
+      <div id="pause-reflexion" class="pause-reflexion" hidden>⏸ Temps de réflexion : rien n'est envoyé tant que tu maintiens la touche.</div>
       <div id="interim" class="interim"></div>
       <div id="niveau-micro" class="niveau" hidden title="Niveau du micro : la barre bouge quand tu parles"><i></i></div>
       <div class="commandes">
@@ -134,6 +136,13 @@
         <span id="cout-seance" class="cout"></span>
       </div>
       <p id="micro-aide" class="aide"></p>
+      <p id="aide-touche" class="aide"></p>
+      <form id="form-examen" class="form-texte form-examen">
+        <input id="examen" maxlength="120" placeholder="Demander un examen ou un document : ECG, prise de sang, radio…" autocomplete="off" aria-label="Demander un examen ou un document">
+        <button>📎 Demander</button>
+      </form>
+      <p id="examen-etat" class="etat"></p>
+      <div id="docs-remis" class="docs"></div>
     </div>
     <div class="carte">
       <h3>Terminer la station</h3>
@@ -340,6 +349,24 @@
         </label>
       </div>
       <p id="reco-actif" class="aide"></p>
+      <div class="form-voix">
+        <label>Temps de silence avant d'envoyer ta question
+          <select id="reglage-silence">
+            <option value="">Automatique (0,5 s en direct, 1 s en classique)</option>
+            <option value="0.5">0,5 seconde</option>
+            <option value="1">1 seconde</option>
+            <option value="1.5">1,5 seconde</option>
+            <option value="2">2 secondes</option>
+            <option value="3">3 secondes</option>
+            <option value="4">4 secondes</option>
+            <option value="5">5 secondes</option>
+          </select>
+        </label>
+        <label>Touche de réflexion (à maintenir)
+          <span class="touche-choix"><button type="button" id="btn-touche"></button><button type="button" id="btn-touche-aucune" class="lien">Aucune</button></span>
+        </label>
+      </div>
+      <p class="aide">Quand tu te tais pendant ce temps, ta question part chez le patient. Allonge-le si le patient te coupe la parole ; raccourcis-le pour un échange plus vif. Tant que tu maintiens la <strong>touche de réflexion</strong>, rien n'est envoyé : tu peux marquer une pause pour réfléchir, puis reprendre ta phrase. Relâche la touche quand tu as fini.</p>
       <p class="aide">Avec « Par l'IA », ta question est enregistrée puis envoyée à l'IA choisie (Gemini, OpenAI ou Mistral ; pas Claude) qui la met par écrit. Le coût est minime (quelques centimes par heure de parole) et n'est pas compté dans le coût affiché de la séance.</p>
       <div class="form-voix">
         <label>Sortie (haut-parleurs ou casque) <select id="reglage-sortie" disabled><option>Sortie son de l'ordinateur</option></select></label>

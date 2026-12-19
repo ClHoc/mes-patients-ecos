@@ -173,6 +173,18 @@ body, .carte, header, button, input, select, textarea { transition: background-c
 @keyframes sautille { 0%, 60%, 100% { transform: translateY(0); opacity: .3; } 30% { transform: translateY(-5px); opacity: 1; } }
 .reflexion { color: var(--doux); font-size: .95rem; padding: 6px 2px; display: flex; gap: 8px; align-items: center; }
 .reflexion[hidden], .fil[hidden] { display: none; }
+.pause-reflexion { margin: 6px 0; padding: 6px 10px; border-radius: 8px; background: var(--accent-fond); color: var(--accent-texte, var(--accent)); font-weight: 600; font-size: .9rem; }
+.pause-reflexion[hidden] { display: none; }
+.form-examen { margin-top: 10px; display: flex; gap: 8px; }
+.docs { display: grid; gap: 10px; margin-top: 10px; }
+.docs:empty { display: none; }
+.doc { border: 1px solid var(--bord); border-radius: 10px; padding: 10px 12px; background: var(--bulle); }
+.doc h4 { margin: 0 0 6px; font-size: .95rem; }
+.doc p { margin: 0; white-space: pre-wrap; font-size: .92rem; }
+.doc img { display: block; max-width: 100%; max-height: 70vh; margin-top: 8px; border-radius: 6px; background: #fff; cursor: zoom-in; }
+.doc img.grand { max-height: none; cursor: zoom-out; }
+.touche-choix { display: flex; gap: 8px; align-items: center; }
+kbd { border: 1px solid var(--bord); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; font: inherit; font-size: .85em; background: var(--bulle); color: var(--texte); }
 @media (prefers-reduced-motion: reduce) { .points i { animation: none; opacity: .7; } }
 /* Bouton qui replie la transcription */
 .replier { background: none; border: none; padding: 2px 0; color: var(--doux); font-size: .9rem; cursor: pointer; }

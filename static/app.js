@@ -134,7 +134,7 @@ async function chargerScenarios() {
       const ul = det.querySelector("ul");
       for (const s of contenu) {
         const li = document.createElement("li");
-        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}</div></div>
+        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}${(s.documents_etudiant || []).length ? ` · 📎 ${s.documents_etudiant.length} document${s.documents_etudiant.length > 1 ? "s" : ""} d'examen` : ""}</div></div>
           <div class="actions"><button class="principal">Lancer</button><select title="Ranger dans un dossier" aria-label="Dossier">${optionsDossiers(dossiers, s.dossier || "")}</select><button title="Supprimer">🗑</button></div>`;
         const [lancer, suppr] = li.querySelectorAll("button");
         lancer.onclick = () => lancerSeance(s.id);
@@ -587,11 +587,53 @@ function moteurReco() {
 
 // Enregistre le micro et s'arrête seul après 1 s de silence. surFin(blob ou null).
 // Renvoie { finir(envoyer) } pour arrêter à la main.
+// Temps de silence qui marque la fin d'une question (réglable) ; parDefaut si « Automatique ».
+const silenceMs = (parDefaut) => { const v = parseFloat(localStorage.getItem("ecos_silence")); return v > 0 ? v * 1000 : parDefaut; };
+// Touche de réflexion : tant qu'elle est maintenue, la question ne part pas (l'étudiant peut se taire pour réfléchir).
+let reflexion = false, choixTouche = false;
+const touchePause = () => localStorage.getItem("ecos_touche_pause") ?? "ControlLeft";
+const NOMS_TOUCHES = { ControlLeft: "Ctrl gauche", ControlRight: "Ctrl droite", ShiftLeft: "Maj gauche", ShiftRight: "Maj droite",
+  AltLeft: "Alt gauche", AltRight: "Alt Gr", MetaLeft: "Cmd / Windows gauche", MetaRight: "Cmd / Windows droite", Space: "Espace",
+  Enter: "Entrée", Tab: "Tab", CapsLock: "Verr. maj", Backquote: "²" };
+const nomTouche = (code) => NOMS_TOUCHES[code] || code.replace(/^Key|^Digit/, "").replace(/^Numpad/, "Pavé num. ").replace(/^Arrow/, "Flèche ");
+function majTouche() {
+  const c = touchePause();
+  $("#btn-touche").textContent = choixTouche ? "Appuie sur une touche…" : c ? "⌨ " + nomTouche(c) + " (changer)" : "Choisir une touche…";
+  $("#btn-touche-aucune").hidden = !c;
+  $("#aide-touche").innerHTML = c ? `Besoin de réfléchir ? Maintiens <kbd>${echap(nomTouche(c))}</kbd> : rien n'est envoyé tant que tu ne relâches pas.` : "";
+}
+function majReflexion(on) {
+  on = on && !!seance && !seanceFinie;
+  if (reflexion === on) return;
+  reflexion = on;
+  $("#pause-reflexion").hidden = !on;
+}
+document.addEventListener("keydown", (e) => {
+  if (choixTouche) {  // Réglages : la prochaine touche appuyée devient la touche de réflexion
+    e.preventDefault();
+    choixTouche = false;
+    if (e.code && e.code !== "Escape") localStorage.setItem("ecos_touche_pause", e.code);
+    return majTouche();
+  }
+  if (!e.code || e.code !== touchePause() || !seance || seanceFinie) return;
+  const modif = /^(Control|Shift|Alt|Meta)/.test(e.code);
+  if (!modif && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;  // on est en train d'écrire
+  if (!modif) e.preventDefault();
+  majReflexion(true);
+}, true);
+document.addEventListener("keyup", (e) => { if (e.code === touchePause()) majReflexion(false); }, true);
+window.addEventListener("blur", () => majReflexion(false));
+$("#btn-touche").onclick = (e) => { choixTouche = true; majTouche(); e.target.blur(); };
+$("#btn-touche-aucune").onclick = () => { choixTouche = false; localStorage.setItem("ecos_touche_pause", ""); majTouche(); };
+$("#reglage-silence").value = localStorage.getItem("ecos_silence") || "";
+$("#reglage-silence").onchange = (e) => localStorage.setItem("ecos_silence", e.target.value);
+majTouche();
+
 function ecouterPourIA(flux, zone, surFin, attenteMax = 20000) {
   const enreg = new MediaRecorder(flux), morceaux = [];
   enreg.ondataavailable = (e) => e.data.size && morceaux.push(e.data);
-  const debut = Date.now();
-  let bruit = -45, parle = false, dernierSon = 0, fini = false, arret = null;
+  const debut = Date.now(), pause = silenceMs(1000);
+  let bruit = -45, parle = false, dernierSon = 0, fini = false, arret = null, attente = debut;
   const finir = (envoyer) => {
     if (fini) return;
     fini = true;
@@ -605,9 +647,12 @@ function ecouterPourIA(flux, zone, surFin, attenteMax = 20000) {
     const t = Date.now();
     bruit = db < bruit ? db : Math.min(db, bruit + 0.02);         // bruit de fond : suit vite les creux, lentement les hausses
     if (db > Math.max(-50, bruit + 12)) { parle = true; dernierSon = t; }
-    if (parle && t - dernierSon > 1000) finir(true);              // 1 s de silence = fin de la question
-    else if (!parle && t - debut > attenteMax) finir(false);      // personne ne parle
-    else if (t - debut > 90000) finir(true);
+    if (reflexion) { dernierSon = attente = t; }                  // touche de réflexion maintenue : on attend
+    if (t - debut > 170000) finir(true);                          // limite de taille de l'enregistrement
+    else if (reflexion) return;
+    else if (parle && t - dernierSon > pause) finir(true);        // silence = fin de la question
+    else if (!parle && t - attente > attenteMax) finir(false);    // personne ne parle
+    else if (!parle && t - debut > 90000) finir(false);
   });
   enreg.start();
   return { finir };
@@ -693,7 +738,8 @@ async function demarrerEcoute() {
     entendu = true;
     $("#interim").textContent = texteFinal + interim;
     clearTimeout(silence);
-    silence = setTimeout(() => reco && reco.stop(), 1800); // 1,8 s de silence = fin de la question
+    // silence = fin de la question (le navigateur met environ 0,8 s à rendre le texte), sauf touche de réflexion maintenue
+    silence = setTimeout(function fin() { if (reflexion) silence = setTimeout(fin, 300); else if (reco) reco.stop(); }, silenceMs(1000) + 800);
   };
   reco.onerror = (e) => {
     if (e.error !== "aborted") etat("#micro-aide", messageMicro(e.error), true);
@@ -739,6 +785,37 @@ function majDispoMicro() {
 $("#reglage-reco").onchange = (e) => { localStorage.setItem("ecos_reco", e.target.value); majDispoMicro(); };
 
 // ---------------------------------------------------------------- séance
+// Documents que l'étudiant est censé voir (ECG, radio, biologie…) : fournis avec la consigne, ou remis sur demande.
+function montrerDocument(zone, d) {
+  const carte = document.createElement("div");
+  carte.className = "doc";
+  carte.innerHTML = `<h4>📎 ${echap(d.titre)}</h4>${d.contenu ? `<p>${echap(d.contenu)}</p>` : ""}`;
+  zone.prepend(carte);
+  if (!d.image) return;
+  const img = new Image();
+  img.alt = d.titre;
+  img.title = "Clique pour agrandir";
+  img.onclick = () => img.classList.toggle("grand");
+  fetch(`/api/seances/${seance.id}/document/${d.n}`, { headers: hdr() })
+    .then((r) => (r.ok ? r.blob() : Promise.reject()))
+    .then((b) => { img.src = URL.createObjectURL(b); carte.appendChild(img); })
+    .catch(() => carte.insertAdjacentHTML("beforeend", '<p class="aide">Image indisponible.</p>'));
+}
+$("#form-examen").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const demande = $("#examen").value.trim();
+  if (!demande || !seance || seanceFinie) return;
+  try {
+    const r = await api(`/api/seances/${seance.id}/examen`, { method: "POST", headers: JSONH, body: JSON.stringify({ demande }) });
+    $("#examen").value = "";
+    bulle("etudiant", `[Demande un examen : ${r.demande}]`);
+    if (!r.documents.length) return etat("#examen-etat", "Cet examen n'est pas disponible dans cette station. Essaie un autre nom, ou continue l'interrogatoire.");
+    etat("#examen-etat", r.documents.length > 1 ? "Documents remis, juste en dessous." : "Document remis, juste en dessous.");
+    const deja = new Set([...$("#docs-remis").children].map((c) => c.dataset.n));
+    r.documents.filter((d) => !deja.has(String(d.n))).forEach((d) => { montrerDocument($("#docs-remis"), d); $("#docs-remis").firstChild.dataset.n = d.n; });
+  } catch (err) { etat("#examen-etat", err.message, true); }
+});
+
 function bulle(role, texte) {
   const d = document.createElement("div");
   d.className = "bulle " + role;
@@ -758,6 +835,11 @@ async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
   voixPourSeance(seance.voix);
   $("#seance-titre").textContent = seance.hasard ? "🎲 Station tirée au sort" : seance.titre;
   $("#seance-consigne").textContent = seance.consigne;
+  $("#docs-debut").innerHTML = $("#docs-remis").innerHTML = "";
+  (seance.documents || []).forEach((d) => montrerDocument($("#docs-debut"), d));
+  $("#examen").value = "";
+  etat("#examen-etat", "");
+  majReflexion(false);
   $("#seance-ia").textContent = "Patient joué par " + seance.ia;
   $("#fil").innerHTML = "";
   $("#conclusion").value = "";
@@ -1292,7 +1374,7 @@ async function demarrerLive() {
   live.ws = ws;
   live.fermeture = new Promise((fini) => ws.addEventListener("close", fini));
   let pret = false;
-  ws.onopen = () => ws.send(JSON.stringify({ type: "bonjour", etudiant, voix: localStorage.getItem("ecos_voix_live_" + sexe) || "" }));
+  ws.onopen = () => ws.send(JSON.stringify({ type: "bonjour", etudiant, silence_ms: silenceMs(500), voix: localStorage.getItem("ecos_voix_live_" + sexe) || "" }));
   ws.onmessage = async (e) => {
     if (typeof e.data !== "string") return jouerLive(e.data);
     const m = JSON.parse(e.data);
@@ -1340,11 +1422,21 @@ async function capturerLive(flux) {
   const capteur = new AudioWorkletNode(ctx, "capteur");
   ctx.createMediaStreamSource(flux).connect(capteur);
   const silence = new ArrayBuffer(1600);
+  let dernierParle = 0;
   capteur.port.onmessage = (e) => {
     if (!live.ws || live.ws.readyState !== 1) return;
     // Micro coupé, ou patient en train de parler (sauf si l'étudiant a choisi de pouvoir l'interrompre) :
     // on envoie du silence, pour que le patient ne s'entende pas lui-même par les haut-parleurs.
     const muet = live.microCoupe || (patientParle() && localStorage.getItem("ecos_live_interruption") !== "1");
+    if (reflexion && !muet) {
+      // Touche de réflexion maintenue : on n'envoie que les moments où l'étudiant parle. Sans silence reçu,
+      // Gemini ne considère pas la question comme finie et le patient attend.
+      const pcm = new Int16Array(e.data);
+      let somme = 0;
+      for (let i = 0; i < pcm.length; i++) somme += pcm[i] * pcm[i];
+      if (Math.sqrt(somme / pcm.length) > 500) dernierParle = Date.now();  // environ -36 dB
+      if (Date.now() - dernierParle > 250) return;
+    }
     live.ws.send(muet ? silence : e.data);
   };
   live.capture = ctx;

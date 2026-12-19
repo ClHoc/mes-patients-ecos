@@ -130,6 +130,18 @@ class FinPatient:
     refus: bool = False
 
 
+def rects_images(page) -> list:
+    """Zones des vraies images d'une page de PDF (on ignore les logos et les filets)."""
+    import pymupdf
+    larg, haut = page.rect.width, page.rect.height
+    rects = [pymupdf.Rect(i["bbox"]) & page.rect for i in page.get_image_info()]
+    return [r for r in rects if r.width > 0.18 * larg and r.height > 0.06 * haut]
+
+
+def nb_images(page) -> int:
+    return len(rects_images(page))
+
+
 def _b64(b: bytes) -> str:
     return base64.standard_b64encode(b).decode()
 
@@ -171,7 +183,8 @@ class Claude:
             model=modele,
             max_tokens=16000,
             output_config={"effort": effort},
-            messages=[{"role": "user", "content": [self._bloc(p) for p in pieces] + [{"type": "text", "text": consigne}]}],
+            messages=[{"role": "user", "content": [b for no, p in enumerate(pieces, 1) for b in (
+                {"type": "text", "text": f"Document n°{no} ({p.nom or p.type}) :"}, self._bloc(p))] + [{"type": "text", "text": consigne}]}],
             output_format=schema,
         )
         if rep.stop_reason == "refusal" or rep.parsed_output is None:
@@ -279,7 +292,8 @@ class CompatibleOpenAI:
 
     def _parties(self, pieces: List[Piece]) -> list:
         parties = []
-        for p in pieces:
+        for no, p in enumerate(pieces, 1):
+            parties.append({"type": "text", "text": f"Document n°{no} ({p.nom or p.type}) :"})
             if p.type == "texte":
                 parties.append({"type": "text", "text": p.texte})
             elif p.type == "image":
@@ -287,8 +301,11 @@ class CompatibleOpenAI:
             elif p.type == "pdf":
                 import pymupdf
                 doc = pymupdf.open(stream=p.donnees, filetype="pdf")
-                texte = "\n".join(page.get_text() for page in doc)
-                if len(texte.strip()) > 200:
+                # Le texte seul ne montre pas les images : on signale les pages qui en contiennent.
+                texte = "\n".join(
+                    f"--- page {i} ---" + (f" [cette page contient {n} image(s)]" if (n := nb_images(page)) else "") + "\n" + page.get_text()
+                    for i, page in enumerate(doc, 1))
+                if len("".join(page.get_text() for page in doc).strip()) > 200:
                     parties.append({"type": "text", "text": f"Contenu du PDF {p.nom} :\n{texte}"})
                 else:  # PDF scanné : on envoie les pages comme images
                     for page in list(doc)[:10]:
