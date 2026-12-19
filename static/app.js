@@ -801,6 +801,26 @@ function montrerDocument(zone, d) {
     .then((b) => { img.src = URL.createObjectURL(b); carte.appendChild(img); })
     .catch(() => carte.insertAdjacentHTML("beforeend", '<p class="aide">Image indisponible.</p>'));
 }
+// Documents remis en cours de station sans que l'étudiant les demande : après un délai, ou après une question précise.
+let minuteurDocs = null;
+async function releverDocuments() {
+  clearTimeout(minuteurDocs);
+  const s = seance;
+  if (!s || seanceFinie) return;
+  try {
+    const r = await api(`/api/seances/${s.id}/documents`);
+    if (seance !== s || seanceFinie) return;
+    const deja = new Set([...$("#docs-remis").children].map((c) => c.dataset.n));
+    const nouveaux = r.documents.filter((d) => !deja.has(String(d.n)));
+    nouveaux.forEach((d) => { montrerDocument($("#docs-remis"), d); $("#docs-remis").firstChild.dataset.n = d.n; });
+    if (nouveaux.length) {
+      bulle("patient", `[📎 Document remis : ${nouveaux.map((d) => d.titre).join(", ")}]`);
+      etat("#examen-etat", "📎 Un document vient de t'être remis : il est juste en dessous.");
+      $("#docs-remis").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    if (r.prochain_s) minuteurDocs = setTimeout(releverDocuments, r.prochain_s * 1000);
+  } catch (_) { minuteurDocs = setTimeout(releverDocuments, 20000); }
+}
 $("#form-examen").addEventListener("submit", async (e) => {
   e.preventDefault();
   const demande = $("#examen").value.trim();
@@ -840,6 +860,7 @@ async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
   $("#examen").value = "";
   etat("#examen-etat", "");
   majReflexion(false);
+  releverDocuments();
   $("#seance-ia").textContent = "Patient joué par " + seance.ia;
   $("#fil").innerHTML = "";
   $("#conclusion").value = "";
@@ -916,6 +937,7 @@ async function envoyer(texte, enregistrement) {
       const m = JSON.parse(meta);
       if (m.erreur) throw new Error(m.erreur);
       if (m.cout) $("#cout-seance").textContent = "Coût de la séance : " + coutTxt(m.cout);
+      if (m.documents) releverDocuments();
       $("#seance-ia").textContent = "Patient joué par " + seance.ia +
         (m.secours ? ` — modèle surchargé, réponse de secours par ${m.secours}` : "");
     }
@@ -1403,6 +1425,7 @@ async function demarrerLive() {
       $("#fil").scrollTop = $("#fil").scrollHeight;
     } else if (m.type === "tour") {
       live.bq = live.bp = null;
+      setTimeout(releverDocuments, 400);
     } else if (m.type === "interrompu") {
       taireLive();
     }

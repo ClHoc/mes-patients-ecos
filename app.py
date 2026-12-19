@@ -198,7 +198,10 @@ class ItemGrille(BaseModel):
 class DocEtudiant(BaseModel):
     titre: str             # neutre : « ECG », « Radiographie du thorax »
     mots_cles: List[str]   # mots qu'un étudiant emploierait pour le demander
-    moment: str            # « debut » (fourni avec la consigne) ou « sur_demande »
+    moment: str            # « debut », « sur_demande », « apres_delai » ou « apres_question »
+    apres_minutes: float = 0            # apres_delai : remis automatiquement après ce nombre de minutes
+    declencheur: str = ""               # apres_question : la question ou le sujet qui déclenche la remise
+    mots_declencheurs: List[str] = []   # apres_question : les mots que l'étudiant prononce à ce moment-là
     contenu: str           # texte que l'étudiant doit lire (valeurs, compte rendu) ; "" si c'est seulement une image
     piece: int             # numéro du document déposé où se trouve l'image ; 0 s'il n'y a pas d'image
     page: int              # page de ce document (PDF) ; 0 sinon
@@ -263,7 +266,11 @@ Remplis la fiche structurée à partir de ce document :
 - documents_etudiant : les documents que l'étudiant est censé voir ou recevoir pendant la station : ECG, radiographie, scanner, photo d'une lésion, résultats de biologie, bandelette urinaire, ordonnance, courrier… N'y mets ni la fiche du patient, ni la grille, ni les réponses attendues. Liste vide s'il n'y en a pas. Pour chacun :
   · titre : neutre, il nomme le document sans l'interpréter (« ECG », « Radiographie du thorax de face », « Bilan sanguin »).
   · mots_cles : les mots qu'un étudiant emploierait pour le demander, synonymes et abréviations compris (« ecg », « électrocardiogramme »).
-  · moment : « debut » s'il est remis avec la consigne, « sur_demande » s'il n'est donné que si l'étudiant le demande. Dans le doute : « sur_demande ».
+  · moment : suis la consigne du document sur la façon dont l'étudiant obtient ce document.
+      « debut » : remis avec la consigne.
+      « sur_demande » : donné seulement si l'étudiant demande cet examen. Dans le doute, choisis celui-ci.
+      « apres_delai » : remis automatiquement après un certain temps (« à 4 minutes », « à mi-parcours »…). Mets ce temps dans apres_minutes, compté depuis le début de la station.
+      « apres_question » : remis quand l'étudiant pose une question précise ou aborde un sujet précis, sans qu'il ait à demander l'examen (« remettre la photo s'il interroge sur les lésions cutanées »). Décris ce moment dans declencheur, et donne dans mots_declencheurs 4 à 10 mots ou courtes expressions que l'étudiant prononcerait à ce moment-là (« peau », « boutons », « éruption », « plaques »).
   · contenu : le texte que l'étudiant doit lire (valeurs de biologie, compte rendu tel qu'il est écrit), recopié fidèlement, sans interprétation ni diagnostic ajouté. Vide si le document est seulement une image.
   · piece et page : seulement si le document est une image (tracé, cliché, photo, tableau scanné) : le numéro du document déposé (« Document n°… ») et la page où elle se trouve. Si c'est un texte que tu as recopié dans contenu, mets 0 et 0. Pour une photo déposée seule, page vaut 0.
   · page_entiere : true si toute cette page est destinée à l'étudiant ; false si elle contient aussi autre chose (fiche du patient, grille, corrigé).
@@ -368,6 +375,13 @@ DEMO_SCENARIO = {
         {"titre": "Bilan sanguin", "mots_cles": ["biologie", "prise de sang", "troponine", "bilan sanguin"], "moment": "sur_demande",
          "piece": 0, "page": 0, "page_entiere": False,
          "contenu": "Troponine T hypersensible : 250 ng/L (normale < 14). Créatinine : 82 µmol/L. Hémoglobine : 14,2 g/dL."},
+        {"titre": "Constantes prises par l'infirmière", "mots_cles": ["constantes", "tension", "pouls"], "moment": "apres_delai",
+         "apres_minutes": 1, "piece": 0, "page": 0, "page_entiere": False,
+         "contenu": "TA 160/95 mmHg aux deux bras. FC 98/min. SpO2 97 % en air ambiant. Température 36,9 °C."},
+        {"titre": "Ordonnance habituelle du patient", "mots_cles": ["ordonnance"], "moment": "apres_question", "piece": 0, "page": 0,
+         "page_entiere": False, "declencheur": "quand l'étudiant interroge sur les traitements",
+         "mots_declencheurs": ["traitement", "médicaments", "ordonnance", "comprimés"],
+         "contenu": "Amlodipine 5 mg : 1 comprimé le matin. Atorvastatine 20 mg : 1 comprimé le soir (non renouvelée depuis 6 mois)."},
     ],
     "grille": [
         {"critere": "Se présente et vérifie l'identité", "points": 1},
@@ -619,7 +633,15 @@ def garder_documents(scn: dict, pieces: list, d: Path) -> None:
     """Après l'import : range les images des documents de l'étudiant à côté du scénario."""
     docs = []
     for doc in scn.get("documents_etudiant") or []:
-        doc = dict(doc, image="", moment="debut" if sans_accents(str(doc.get("moment", ""))).startswith("deb") else "sur_demande")
+        m = sans_accents(str(doc.get("moment", "")))
+        try:
+            minutes = max(0.0, min(60.0, float(doc.get("apres_minutes") or 0)))
+        except (TypeError, ValueError):
+            minutes = 0.0
+        doc = dict(doc, image="", apres_minutes=minutes,
+                   moment="debut" if m.startswith("deb") else
+                   "apres_delai" if "delai" in m and minutes > 0 else
+                   "apres_question" if "question" in m and doc.get("mots_declencheurs") else "sur_demande")
         try:
             vu = image_du_document(doc, pieces)
         except Exception:  # noqa: BLE001
@@ -637,17 +659,54 @@ MOTS_VAGUES = {"examen", "examens", "resultat", "resultats", "bilan", "demande",
                "vous", "puis", "peux", "veux", "voudrais", "aimerais", "complementaire", "complementaires", "document"}
 
 
+def parle_de(cles: list, texte: str) -> bool:
+    """Le texte de l'étudiant contient-il une de ces expressions, ou un de leurs mots (accents et pluriels ignorés) ?"""
+    q = sans_accents(texte)
+    radical = lambda m: m[:-1] if len(m) > 4 and m[-1] in "sx" else m  # noqa: E731
+    mots_q = {radical(m) for m in re.findall(r"[a-z0-9]{3,}", q)} - MOTS_VAGUES
+    cles = [sans_accents(str(c)).strip() for c in cles]
+    mots = {radical(m) for m in re.findall(r"[a-z0-9]{3,}", " ".join(cles))} - MOTS_VAGUES
+    return any(len(c) >= 3 and re.search(rf"\b{re.escape(c)}\b", q) for c in cles) or bool(mots_q & mots)
+
+
 def documents_demandes(scn: dict, demande: str) -> list:
     """Numéros (à partir de 1) des documents de la station qui correspondent à ce que l'étudiant demande."""
-    q = sans_accents(demande)
-    mots_q = set(re.findall(r"[a-z0-9]{3,}", q)) - MOTS_VAGUES
-    trouves = []
-    for n, doc in enumerate(scn.get("documents_etudiant") or [], 1):
-        cles = [sans_accents(c).strip() for c in [doc.get("titre", "")] + list(doc.get("mots_cles") or [])]
-        mots = set(re.findall(r"[a-z0-9]{3,}", " ".join(cles))) - MOTS_VAGUES
-        if any(len(c) >= 3 and re.search(rf"\b{re.escape(c)}\b", q) for c in cles) or mots_q & mots:
-            trouves.append(n)
-    return trouves
+    return [n for n, doc in enumerate(scn.get("documents_etudiant") or [], 1)
+            if parle_de([doc.get("titre", "")] + list(doc.get("mots_cles") or []), demande)]
+
+
+def remettre_documents(seance: dict, scn: dict, numeros: list, motif: str) -> list:
+    """Note dans la séance que ces documents viennent d'être remis à l'étudiant. Renvoie les nouveaux."""
+    docs = scn.get("documents_etudiant") or []
+    nouveaux = [n for n in numeros if n not in seance.get("documents_remis", [])]
+    if nouveaux:
+        seance["transcription"].append({"role": "document", "t": int(time.time() - seance["debut"]), "texte": f"({motif}) " + " ; ".join(
+            docs[n - 1]["titre"] + (" : " + docs[n - 1]["contenu"] if docs[n - 1].get("contenu") else " (image)") for n in nouveaux)})
+        seance["documents_remis"] = sorted(set(seance.get("documents_remis", [])) | set(nouveaux))
+    return nouveaux
+
+
+def documents_apres_question(seance: dict, scn: dict, question: str) -> list:
+    """Documents à remettre parce que l'étudiant vient d'aborder le sujet prévu par la station."""
+    return remettre_documents(seance, scn, [
+        n for n, doc in enumerate(scn.get("documents_etudiant") or [], 1)
+        if doc.get("moment") == "apres_question" and parle_de(doc.get("mots_declencheurs") or [], question)],
+        "remis automatiquement après la question de l'étudiant")
+
+
+def documents_apres_delai(seance: dict, scn: dict) -> list:
+    ecoule = time.time() - seance["debut"]
+    return remettre_documents(seance, scn, [
+        n for n, doc in enumerate(scn.get("documents_etudiant") or [], 1)
+        if doc.get("moment") == "apres_delai" and ecoule >= 60 * float(doc.get("apres_minutes") or 0)],
+        "remis automatiquement à ce moment de la station")
+
+
+def garder_ce_qui_est_arrive(seance: dict, chemin: Path, n0: int) -> None:
+    """Avant de réécrire la séance à la fin d'un tour : reprend les documents remis pendant que le patient répondait."""
+    frais = lire(chemin)
+    seance["transcription"] += frais["transcription"][n0:]
+    seance["documents_remis"] = sorted(set(seance.get("documents_remis", [])) | set(frais.get("documents_remis", [])))
 
 
 def vue_document(n: int, doc: dict) -> dict:
@@ -1159,13 +1218,30 @@ def demander_examen(seance_id: str, body: DemandeExamen, x_etudiant: Optional[st
     t = int(time.time() - seance["debut"])
     seance["transcription"].append({"role": "etudiant", "texte": f"[Demande un examen : {demande}]", "t": t})
     if numeros:
-        seance["transcription"].append({"role": "document", "t": t, "texte": " ; ".join(
-            docs[n - 1]["titre"] + (" : " + docs[n - 1]["contenu"] if docs[n - 1].get("contenu") else " (image)") for n in numeros)})
+        remettre_documents(seance, scn, numeros, "remis à sa demande")
     else:
         seance["transcription"].append({"role": "document", "texte": "aucun : cet examen n'est pas prévu dans la station", "t": t})
-    seance["documents_remis"] = sorted(set(seance.get("documents_remis", [])) | set(numeros))
     ecrire(chemin, seance)
     return {"demande": demande, "documents": [vue_document(n, docs[n - 1]) for n in numeros]}
+
+
+@app.get("/api/seances/{seance_id}/documents")
+def documents_remis(seance_id: str, x_etudiant: Optional[str] = Header(None)):
+    """Documents remis jusqu'ici (hors ceux de la consigne). Remet au passage ceux dont l'heure est venue.
+    prochain_s : dans combien de secondes le prochain document à heure fixe sera remis (None s'il n'y en a plus)."""
+    d = dossier(x_etudiant)
+    chemin = d / "seances" / f"{ident_ok(seance_id)}.json"
+    seance = lire(chemin)
+    scn = lire(d / "scenarios" / f"{seance['scenario_id']}.json")
+    docs = scn.get("documents_etudiant") or []
+    if seance["statut"] == "en_cours" and documents_apres_delai(seance, scn):
+        ecrire(chemin, seance)
+    remis = seance.get("documents_remis", [])
+    ecoule = time.time() - seance["debut"]
+    a_venir = [60 * float(doc.get("apres_minutes") or 0) - ecoule for n, doc in enumerate(docs, 1)
+               if doc.get("moment") == "apres_delai" and n not in remis]
+    return {"documents": [vue_document(n, docs[n - 1]) for n in remis if 1 <= n <= len(docs)],
+            "prochain_s": max(1, int(min(a_venir)) + 1) if a_venir and seance["statut"] == "en_cours" else None}
 
 
 @app.get("/api/seances/{seance_id}/document/{n}")
@@ -1283,6 +1359,7 @@ def un_tour(seance_id: str, x_etudiant: Optional[str], texte: str, wav: Optional
     if seance["statut"] != "en_cours":
         raise HTTPException(400, "Séance terminée.")
     scn = lire(d / "scenarios" / f"{seance['scenario_id']}.json")
+    n0 = len(seance["transcription"])
     if not texte and not wav:
         raise HTTPException(400, "Question vide.")
     t = int(time.time() - seance["debut"])
@@ -1358,14 +1435,16 @@ def un_tour(seance_id: str, x_etudiant: Optional[str], texte: str, wav: Optional
             yield SEP + json.dumps({"erreur": ia.erreur(e).detail if ia else str(e)})
             return
 
+        garder_ce_qui_est_arrive(seance, chemin, n0)
         seance["messages"] += [{"role": "user", "content": texte}, {"role": "assistant", "content": fin.contenu}]
         seance["transcription"] += [
             {"role": "etudiant", "texte": texte, "t": t},
             {"role": "patient", "texte": texte_patient.strip(), "t": int(time.time() - seance["debut"])},
         ]
         seance["couts"].append({"type": "tour", "usd": fin.usd})
+        nouveaux = documents_apres_question(seance, scn, texte)
         ecrire(chemin, seance)
-        meta = {"cout": somme(seance["couts"])}
+        meta = {"cout": somme(seance["couts"]), "documents": bool(nouveaux)}
         if modele != seance.get("modele_patient"):
             meta["secours"] = modele  # le modèle choisi était surchargé : réponse d'un modèle de secours
         yield SEP + json.dumps(meta)
@@ -1469,6 +1548,7 @@ async def seance_live(ws: WebSocket, seance_id: str):
         actuelle["messages"] += [{"role": "user", "content": q or "(inaudible)"}, {"role": "assistant", "content": r or "…"}]
         actuelle["couts"].append({"type": "tour_live", "usd": None})  # Google ne donne pas le prix d'un tour en direct
         actuelle["live"] = modele
+        documents_apres_question(actuelle, scn, q)
         ecrire(chemin, actuelle)
         tour.update(q="", r="", t=None)
 
