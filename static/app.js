@@ -80,6 +80,8 @@ const optionsDossiers = (dossiers, choisi, extra = "") => extra +
   `<option value=""${choisi === "" ? " selected" : ""}>${NON_CLASSES}</option>` +
   dossiers.map((d) => `<option value="${echap(d.nom)}"${choisi === d.nom ? " selected" : ""}>${echap(d.nom)}</option>`).join("");
 
+const aDemander = (s) => (s.documents_etudiant || []).filter((x) => x.moment === "sur_demande").length;
+
 async function chargerScenarios() {
   const zone = $("#liste-scenarios");
   try {
@@ -134,9 +136,14 @@ async function chargerScenarios() {
       const ul = det.querySelector("ul");
       for (const s of contenu) {
         const li = document.createElement("li");
-        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${TYPES_STATION[s.type_station] ? `<span class="badge type">${TYPES_STATION[s.type_station].badge}</span>` : ""} ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}${(s.documents_etudiant || []).length ? ` · 📎 ${s.documents_etudiant.length} document${s.documents_etudiant.length > 1 ? "s" : ""} d'examen` : ""}</div></div>
+        li.innerHTML = `<div><strong>${echap(s.titre)}</strong> ${TYPES_STATION[s.type_station] ? `<span class="badge type">${TYPES_STATION[s.type_station].badge}</span>` : ""} ${badgeFaites(s)}<div class="meta">${echap(s.specialite)} · ${s.duree_minutes} min · ${s.grille.length} items de grille${s.grille_generee ? " (grille proposée par l'IA)" : ""}${(s.documents_etudiant || []).length ? ` · 📎 ${s.documents_etudiant.length} document${s.documents_etudiant.length > 1 ? "s" : ""} d'examen` : ""}${aDemander(s) ? ` <button class="lien-doc" data-spontane="1" title="Ces documents s'afficheront dès le début de la station, sans que tu aies à les demander">${aDemander(s)} à demander · les afficher d'emblée</button>` : (s.documents_etudiant || []).some((x) => x.etait_sur_demande) ? ` <button class="lien-doc" data-spontane="0" title="Revenir au réglage d'origine : il faudra demander ces examens">affichés d'emblée · revenir à « sur demande »</button>` : ""}</div></div>
           <div class="actions"><button class="principal">Lancer</button><select title="Ranger dans un dossier" aria-label="Dossier">${optionsDossiers(dossiers, s.dossier || "")}</select><button title="Supprimer">🗑</button></div>`;
-        const [lancer, suppr] = li.querySelectorAll("button");
+        const [lancer, suppr] = li.querySelectorAll(".actions button");
+        const lienDoc = li.querySelector(".lien-doc");
+        if (lienDoc) lienDoc.onclick = async () => {
+          await api(`/api/scenarios/${s.id}/documents`, { method: "POST", headers: JSONH, body: JSON.stringify({ spontane: lienDoc.dataset.spontane === "1" }) });
+          chargerScenarios();
+        };
         lancer.onclick = () => lancerSeance(s.id);
         li.querySelector("select").onchange = async (e) => {
           await api(`/api/scenarios/${s.id}/dossier`, { method: "POST", headers: JSONH, body: JSON.stringify({ dossier: e.target.value }) });

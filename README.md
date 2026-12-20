@@ -220,7 +220,8 @@ Une fois à l'aise, voici ce que l'application sait faire d'autre.
 
 **Les examens et les images de la station 📎**
 - Si ta fiche contient un ECG, une radio, une photo ou des résultats de biologie destinés à l'étudiant, l'application les repère à l'import.
-- Pendant la station, écris l'examen que tu demandes (« ECG », « prise de sang »…) : s'il est prévu dans la station, il s'affiche. Sinon, on te le dit, comme le ferait l'examinateur.
+- Les documents s'affichent **tout seuls dès le début**, sauf si la fiche précise qu'il faut les demander. Dans la liste des stations, le lien « à demander · les afficher d'emblée » te laisse changer ça station par station.
+- Pour un examen à demander, écris-le pendant la station (« ECG », « prise de sang »…) : s'il est prévu dans la station, il s'affiche. Sinon, on te le dit, comme le ferait l'examinateur.
 - Si la fiche prévoit qu'un document est remis **après un certain temps** ou **après une question précise**, il arrive tout seul au bon moment.
 - Les stations importées avant cette version n'ont pas leurs documents : réimporte la fiche pour les avoir.
 

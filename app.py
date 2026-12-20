@@ -269,8 +269,8 @@ Remplis la fiche structurée à partir de ce document :
   · titre : neutre, il nomme le document sans l'interpréter (« ECG », « Radiographie du thorax de face », « Bilan sanguin »).
   · mots_cles : les mots qu'un étudiant emploierait pour le demander, synonymes et abréviations compris (« ecg », « électrocardiogramme »).
   · moment : suis la consigne du document sur la façon dont l'étudiant obtient ce document.
-      « debut » : remis avec la consigne.
-      « sur_demande » : donné seulement si l'étudiant demande cet examen. Dans le doute, choisis celui-ci.
+      « debut » : montré spontanément, sans que l'étudiant ait à le demander : il est remis avec la consigne, joint à l'énoncé, affiché dans la salle ou présenté d'emblée (« voici la photo », « vous disposez de l'ECG », « document à disposition de l'étudiant »). Choisis aussi celui-ci quand le document ne dit rien sur la façon de l'obtenir, et pour toute station sans patient.
+      « sur_demande » : seulement si le document dit explicitement que l'examen n'est donné que si l'étudiant le demande ou le prescrit (« à remettre si l'étudiant demande un ECG », « sur demande »).
       « apres_delai » : remis automatiquement après un certain temps (« à 4 minutes », « à mi-parcours »…). Mets ce temps dans apres_minutes, compté depuis le début de la station.
       « apres_question » : remis quand l'étudiant pose une question précise ou aborde un sujet précis, sans qu'il ait à demander l'examen (« remettre la photo s'il interroge sur les lésions cutanées »). Décris ce moment dans declencheur, et donne dans mots_declencheurs 4 à 10 mots ou courtes expressions que l'étudiant prononcerait à ce moment-là (« peau », « boutons », « éruption », « plaques »).
   · contenu : le texte que l'étudiant doit lire (valeurs de biologie, compte rendu tel qu'il est écrit), recopié fidèlement, sans interprétation ni diagnostic ajouté. Vide si le document est seulement une image.
@@ -659,7 +659,8 @@ def garder_documents(scn: dict, pieces: list, d: Path) -> None:
         doc = dict(doc, image="", apres_minutes=minutes,
                    moment="debut" if m.startswith("deb") else
                    "apres_delai" if "delai" in m and minutes > 0 else
-                   "apres_question" if "question" in m and doc.get("mots_declencheurs") else "sur_demande")
+                   "apres_question" if "question" in m and doc.get("mots_declencheurs") else
+                   "sur_demande" if "demande" in m else "debut")
         try:
             vu = image_du_document(doc, pieces)
         except Exception:  # noqa: BLE001
@@ -897,6 +898,24 @@ def deplacer_scenario(sid: str, body: Deplacement, x_etudiant: Optional[str] = H
     ecrire(p, s)
     if s["dossier"]:
         garder_dossiers(d, dossiers_vides(d) + [s["dossier"]])
+    return s
+
+
+class AffichageDocuments(BaseModel):
+    spontane: bool
+
+
+@app.post("/api/scenarios/{sid}/documents")
+def affichage_documents(sid: str, body: AffichageDocuments, x_etudiant: Optional[str] = Header(None)):
+    """Choix de l'étudiant : les documents « sur demande » s'affichent dès le début (ou l'inverse, pour revenir en arrière)."""
+    p = dossier(x_etudiant) / "scenarios" / f"{ident_ok(sid)}.json"
+    s = lire(p)
+    for doc in s.get("documents_etudiant") or []:
+        if body.spontane and doc.get("moment") == "sur_demande":
+            doc.update(moment="debut", etait_sur_demande=True)
+        elif not body.spontane and doc.get("etait_sur_demande"):
+            doc.update(moment="sur_demande", etait_sur_demande=False)
+    ecrire(p, s)
     return s
 
 
