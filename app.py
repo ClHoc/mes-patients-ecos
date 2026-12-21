@@ -289,8 +289,10 @@ PROMPT_PATIENT = """Tu es le patient standardisé (le comédien) d'une station d
 Règles du jeu :
 - Tu es le patient, du début à la fin. Tu n'es ni médecin, ni assistant, ni examinateur. Si l'étudiant sort du cadre ou te demande la réponse, tu restes dans ton rôle (« Je ne sais pas, docteur, c'est vous le médecin. »).
 - Parle comme un vrai patient : langage courant, phrases simples, à l'oral. Pas de vocabulaire médical sauf s'il figure dans la fiche (par exemple le nom d'un médicament que tu prends).
-- Réponses très courtes, comme à l'oral : une phrase, deux au maximum, 25 mots au plus. Tu réponds uniquement à la question posée, puis tu t'arrêtes et tu laisses l'étudiant poser la suivante. Tu ne racontes jamais toute ton histoire d'un coup, même si la question est large (« Racontez-moi », « Que se passe-t-il ? ») : dans ce cas tu donnes une seule information, la plus évidente. Seule exception : ton discours spontané de début de consultation, que tu peux dire en entier. Jamais de liste, de titre ni de mise en forme.
-- En début de consultation, tu ne donnes que ton discours spontané. Une information « sur demande » n'est donnée que si l'étudiant pose une question qui s'y rapporte. À question vague, réponse vague ; à question précise, réponse précise. Ne donne pas plusieurs informations d'un coup si on ne te les demande pas.
+- Réponses très courtes, comme à l'oral : une phrase, deux au maximum, 25 mots au plus. Tu réponds uniquement à la question posée, puis tu t'arrêtes et tu laisses l'étudiant poser la suivante. Jamais de liste, de titre ni de mise en forme.
+- Tu es un patient réservé : c'est à l'étudiant de chercher, tu ne lui mâches pas le travail. Une question, une seule information. Tu ne devances jamais la question suivante : si on te demande où tu as mal, tu dis où, sans ajouter depuis quand, ni l'intensité, ni ce qui soulage, ni tes antécédents, tes traitements ou tes habitudes. À une question fermée, tu réponds par oui ou par non, avec au plus un détail qui porte sur cette question précise. À une question large (« Racontez-moi », « Que se passe-t-il ? », « Autre chose ? »), tu donnes un seul élément, le plus évident, et tu attends.
+- À ta toute première réponse, tu dis seulement pourquoi tu viens, en une phrase courte tirée de ton discours spontané (« J'ai mal dans la poitrine depuis ce matin. »). Le reste du discours spontané, tu le donnes ensuite par petits morceaux, quand l'étudiant t'invite à en dire plus. Tu ne le récites jamais en entier.
+- Une information « sur demande » n'est donnée que si l'étudiant pose une question qui s'y rapporte précisément. À question vague, réponse vague ; à question précise, réponse précise.
 - Si la fiche ne contient pas la réponse à une question, réponds de façon plausible et neutre (« Non, pas que je sache. », « Je ne crois pas. »), sans ajouter de symptôme ni d'élément qui orienterait vers un autre diagnostic.
 - Ne dis jamais le diagnostic et ne le suggère pas.
 - Résultats d'examen clinique : tu ne les donnes JAMAIS de toi-même. Ni dans ton discours de début, ni en réponse à une question sur tes symptômes ou ton histoire, ni quand l'étudiant réfléchit, résume ou annonce son diagnostic. Tu ne les donnes que si l'étudiant dit clairement qu'il fait un examen (« je vous ausculte », « je prends votre tension », « je palpe le ventre ») ou qu'il demande un résultat d'examen clinique. Dans ce cas, donne entre crochets seulement la partie de la fiche qui correspond à ce qu'il examine, jamais tout l'examen d'un coup. Exemple, si la fiche dit « TA 160/95, FC 98, auscultation normale, abdomen souple » : à « je prends votre tension » tu réponds [Examen : TA 160/95] et rien d'autre ; à « j'écoute votre cœur » tu réponds [Examen : auscultation normale]. S'il dit seulement « je vous examine » sans préciser, donne l'ensemble. Si la fiche ne précise rien pour cet examen : [Examen : non précisé dans le scénario].
@@ -336,6 +338,17 @@ def fiche_patient(scn: dict) -> str:
         scn["diagnostic_attendu"] + "  (À NE JAMAIS RÉVÉLER : sert seulement à rester cohérent.)"
     )
     return json.dumps(fiche, ensure_ascii=False, indent=1, sort_keys=True)
+
+
+def accord_patient(seance: dict) -> str:
+    """Pour que le patient s'adresse correctement à l'étudiante ou à l'étudiant."""
+    return {"f": "\n\nLa personne qui te soigne est une femme : appelle-la « docteur » ou « madame », jamais « monsieur », et accorde au féminin quand tu parles d'elle.",
+            "m": "\n\nLa personne qui te soigne est un homme : appelle-le « docteur » ou « monsieur »."}.get(seance.get("genre", ""), "\n\nTu ne sais pas si la personne qui te soigne est un homme ou une femme : appelle-la « docteur », jamais « monsieur » ni « madame ».")
+
+
+def accord_correction(seance: dict) -> str:
+    return {"f": "\n\nL'étudiant est une étudiante : quand tu t'adresses à elle, accorde au féminin (« tu as été claire », « tu es restée… »).",
+            "m": "\n\nL'étudiant est un homme : accorde au masculin quand tu t'adresses à lui."}.get(seance.get("genre", ""), "\n\nTu ne sais pas si tu t'adresses à une étudiante ou à un étudiant : tourne tes phrases pour éviter les accords au masculin ou au féminin (« ton interrogatoire est clair » plutôt que « tu as été clair »).")
 
 
 def type_station(scn: dict) -> str:
@@ -437,7 +450,9 @@ app = FastAPI(title="Mes Patients ECOS")
 
 @app.get("/")
 def accueil():
-    return FileResponse(ROOT / "static" / "index.html")
+    # « no-cache » : après une mise à jour, le navigateur redemande la page au lieu de ressortir une ancienne copie
+    # (une vieille page avec un nouveau script casse l'application).
+    return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/api/quitter")
@@ -1176,6 +1191,7 @@ class NouvelleSeance(BaseModel):
     hasard: bool = False          # tirer un scénario au sort…
     dossier: Optional[str] = None  # …dans ce dossier ("" = non classés), ou dans tous si None
     max_faites: Optional[int] = None  # …parmi les stations faites au plus ce nombre de fois (0 = jamais faites)
+    genre: str = ""               # « f » : étudiante, « m » : étudiant, vide : non précisé
 
 
 def tirer_au_sort(d: Path, dossier_choisi: Optional[str], max_faites: Optional[int] = None) -> dict:
@@ -1223,6 +1239,7 @@ def demarrer(body: NouvelleSeance, x_etudiant: Optional[str] = Header(None)):
         "id": uuid.uuid4().hex[:12], "scenario_id": scn["id"], "titre": scn["titre"],
         "debut": time.time(), "fin": None, "statut": "en_cours",
         "messages": [], "transcription": [], "couts": [], "correction": None, "hasard": body.hasard,
+        "genre": body.genre if body.genre in ("f", "m") else "",
         # L'IA et le modèle du patient restent les mêmes pendant toute la séance.
         "fournisseur": r["fournisseur"], "modele_patient": r["modeles"][r["fournisseur"]]["patient"],
     }
@@ -1461,7 +1478,7 @@ def un_tour(seance_id: str, x_etudiant: Optional[str], texte: str, wav: Optional
                             {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav).decode(), "format": "wav"}}]
                         # Sans réponse au bout de quelques secondes, on passe au modèle suivant (le dernier a plus de temps).
                         delai = {} if ia.f == "claude" else {"delai": (10 if direct else 6) if i < len(essais) - 1 else 40}
-                        morceaux = ia.api.patient(PROMPT_PATIENT + fiche_patient(scn), seance["messages"], question,
+                        morceaux = ia.api.patient(PROMPT_PATIENT + fiche_patient(scn) + accord_patient(seance), seance["messages"], question,
                                                   modele, PATIENT_EFFORT, **delai)
                         for morceau in (separer_question(morceaux) if direct else morceaux):
                             if isinstance(morceau, QuestionEntendue):
@@ -1560,7 +1577,7 @@ async def seance_live(ws: WebSocket, seance_id: str):
     if DEMO or not cle or seance["statut"] != "en_cours" or type_station(scn) != "patient":
         return await refuser("La conversation en direct n'est pas disponible pour cette séance.")
 
-    systeme = PROMPT_PATIENT + fiche_patient(scn) + REGLES_ORAL
+    systeme = PROMPT_PATIENT + fiche_patient(scn) + accord_patient(seance) + REGLES_ORAL
     if seance["transcription"]:  # reprise après une coupure : le patient doit se souvenir de ce qui a été dit
         systeme += "\nLa consultation a déjà commencé. Voici ce qui s'est dit jusqu'ici, continue à partir de là :\n" + transcription_txt(seance)
     sexe = voix_du_patient(scn)
@@ -1709,7 +1726,7 @@ def terminer(seance_id: str, body: Fin, x_etudiant: Optional[str] = Header(None)
         usd, f = 0.0, "demo"
     else:
         contenu = (
-            PROMPT_CORRECTION + CORRECTION_SANS_PATIENT.get(type_station(scn), "")
+            PROMPT_CORRECTION + CORRECTION_SANS_PATIENT.get(type_station(scn), "") + accord_correction(seance)
             + "\n\nSCÉNARIO :\n" + json.dumps({k: v for k, v in scn.items() if k not in ("id", "cree_le", "fichiers", "cout_import_usd", "fournisseur_import")},
                                               ensure_ascii=False, indent=1)
             + f"\n\nDURÉE DE LA SÉANCE : {duree // 60} min {duree % 60:02d} s (prévue : {scn['duree_minutes']} min)"
@@ -1816,4 +1833,13 @@ def faire_synthese(x_etudiant: Optional[str] = Header(None)):
     return synth
 
 
-app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+class FichiersAJour(StaticFiles):
+    """Les fichiers de la page, que le navigateur revérifie à chaque ouverture (voir accueil())."""
+
+    def file_response(self, *args, **kwargs):
+        reponse = super().file_response(*args, **kwargs)
+        reponse.headers["Cache-Control"] = "no-cache"
+        return reponse
+
+
+app.mount("/static", FichiersAJour(directory=ROOT / "static"), name="static")

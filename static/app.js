@@ -51,6 +51,7 @@ function majQui() {
 $("#form-login").addEventListener("submit", (e) => {
   e.preventDefault();
   etudiant = $("#login-nom").value.trim();
+  majGenre();
   localStorage.setItem("ecos_etudiant", etudiant);
   majQui();
   montrer("accueil");
@@ -638,6 +639,11 @@ document.addEventListener("keyup", (e) => { if (e.code === touchePause()) majRef
 window.addEventListener("blur", () => majReflexion(false));
 $("#btn-touche").onclick = (e) => { choixTouche = true; majTouche(); e.target.blur(); };
 $("#btn-touche-aucune").onclick = () => { choixTouche = false; localStorage.setItem("ecos_touche_pause", ""); majTouche(); };
+// Étudiante ou étudiant : mémorisé par prénom, envoyé au lancement de chaque station.
+const genreEtudiant = () => localStorage.getItem("ecos_genre_" + etudiant) || "";
+const majGenre = () => { $("#reglage-genre").value = genreEtudiant(); };
+$("#reglage-genre").onchange = (e) => localStorage.setItem("ecos_genre_" + etudiant, e.target.value);
+majGenre();
 $("#reglage-silence").value = localStorage.getItem("ecos_silence") || "";
 $("#reglage-silence").onchange = (e) => localStorage.setItem("ecos_silence", e.target.value);
 majTouche();
@@ -872,6 +878,7 @@ function bulle(role, texte) {
 // scenarioId null = tirage au sort, dans le dossier donné (undefined/null = tous, "" = non classés)
 async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
   const corps = scenarioId ? { scenario_id: scenarioId } : { hasard: true, dossier: dossierHasard ?? null, max_faites: maxFaites ?? null };
+  corps.genre = genreEtudiant();
   try {
     seance = await api("/api/seances", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
   } catch (err) { alert(err.message); return majBandeauCle(); }
