@@ -261,3 +261,4 @@ ul.compact { margin: 0; padding-left: 18px; font-size: .92rem; }
 .mentions { font-size: .72rem; line-height: 1.4; color: var(--doux); margin: 14px 0 0; }
 
 .lien-doc { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-texte, var(--accent)); text-decoration: underline; cursor: pointer; }
+#seance-consigne span { display: block; margin-bottom: .45em; }

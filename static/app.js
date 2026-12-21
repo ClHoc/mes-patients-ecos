@@ -798,6 +798,17 @@ function majDispoMicro() {
 $("#reglage-reco").onchange = (e) => { localStorage.setItem("ecos_reco", e.target.value); majDispoMicro(); };
 
 // ---------------------------------------------------------------- séance
+// Consigne de l'étudiant : une phrase par ligne, pour la lire d'un coup d'œil. On ne coupe pas après une abréviation
+// (M., Mme., Dr.…), une initiale ou un nombre décimal.
+function enLignes(texte) {
+  return String(texte || "")
+    .replace(/\s*([•●▪■]|\s[-–—]\s(?=[A-ZÀ-Ý]))\s*/g, "\n• ")
+    .replace(/([.!?…])\s+(?=[A-ZÀ-Ý0-9«"(])/g, (m, p, i, t) =>
+      /(?:^|[\s(])(?:M|Mme|Mlle|Dr|Pr|Me|St|cf|ex|env|N°|n°|[A-Z]|\d{1,2})$/.test(t.slice(Math.max(0, i - 6), i)) && p === "." ? m : p + "\n")
+    .replace(/\s+(?=\d{1,2}[.)]\s+[A-ZÀ-Ý])/g, "\n")
+    .split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+}
+
 // Documents que l'étudiant est censé voir (ECG, radio, biologie…) : fournis avec la consigne, ou remis sur demande.
 function montrerDocument(zone, d) {
   const carte = document.createElement("div");
@@ -867,7 +878,7 @@ async function lancerSeance(scenarioId, dossierHasard, maxFaites) {
   seanceFinie = false;
   voixPourSeance(seance.voix);
   $("#seance-titre").textContent = seance.hasard ? "🎲 Station tirée au sort" : seance.titre;
-  $("#seance-consigne").textContent = seance.consigne;
+  $("#seance-consigne").innerHTML = enLignes(seance.consigne).split("\n").map((l) => `<span>${echap(l)}</span>`).join("");
   $("#docs-debut").innerHTML = $("#docs-remis").innerHTML = "";
   (seance.documents || []).forEach((d) => montrerDocument($("#docs-debut"), d));
   $("#examen").value = "";
